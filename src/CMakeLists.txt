@@ -1,0 +1,19 @@
+# ------------------------------------------------------------------------------
+# tune_core: engine-side code (no UI). Linked by the app and the tests.
+# ------------------------------------------------------------------------------
+add_library(tune_core STATIC
+    engine/TracktionIncludes.h
+    engine/Music.h
+    engine/TuneEngine.h         engine/TuneEngine.cpp
+    engine/PluginCatalog.h      engine/PluginCatalog.cpp
+    engine/Project.h            engine/Project.cpp
+    engine/Autosave.h           engine/Autosave.cpp
+    engine/LiveInput.h          engine/LiveInput.cpp)
+
+target_include_directories(tune_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(tune_core PUBLIC tune_deps PRIVATE tune_warnings)
+set_target_properties(tune_core PROPERTIES FOLDER "Tune")
+
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/app/Main.cpp")
+    include(App.cmake)
+endif()

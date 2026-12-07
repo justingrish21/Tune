@@ -1,0 +1,74 @@
+#include "LiveInput.h"
+#include "TuneEngine.h"
+#include "Project.h"
+
+namespace tune
+{
+LiveInput::LiveInput (TuneEngine& e) : engine (e) {}
+
+LiveInput::~LiveInput()
+{
+    allNotesOff();
+}
+
+void LiveInput::routeTo (Project* project, te::AudioTrack* track)
+{
+    allNotesOff();
+
+    if (project == nullptr)
+        return;
+
+    auto& edit = project->getEdit();
+    edit.getTransport().ensureContextAllocated();
+
+    auto* keyboard = engine.getComputerKeyboardDevice();
+    auto* hardware = engine.getAllHardwareMidiDevice();
+
+    for (auto* instance : edit.getAllInputDevices())
+    {
+        auto* device = &instance->getInputDevice();
+
+        if (device != keyboard && device != hardware)
+            continue;
+
+        for (auto target : instance->getTargets())
+            if (track == nullptr || target != track->itemID)
+                [[maybe_unused]] auto r = instance->removeTarget (target, nullptr);
+
+        if (track != nullptr && ! instance->getTargets().contains (track->itemID))
+            [[maybe_unused]] auto r = instance->setTarget (track->itemID, false, nullptr);
+    }
+}
+
+void LiveInput::send (const juce::MidiMessage& m)
+{
+    if (auto* keyboard = dynamic_cast<te::VirtualMidiInputDevice*> (engine.getComputerKeyboardDevice()))
+        keyboard->handleIncomingMidiMessage (m, te::MPESourceID {});
+}
+
+void LiveInput::noteOn (int note, float velocity)
+{
+    if (! juce::isPositiveAndBelow (note, 128) || notesDown[(size_t) note])
+        return;
+
+    notesDown[(size_t) note] = true;
+    send (juce::MidiMessage::noteOn (1, note, juce::jlimit (0.01f, 1.0f, velocity)));
+}
+
+void LiveInput::noteOff (int note)
+{
+    if (! juce::isPositiveAndBelow (note, 128) || ! notesDown[(size_t) note])
+        return;
+
+    notesDown[(size_t) note] = false;
+    send (juce::MidiMessage::noteOff (1, note));
+}
+
+void LiveInput::allNotesOff()
+{
+    for (int n = 0; n < 128; ++n)
+        if (notesDown[(size_t) n])
+            noteOff (n);
+}
+
+} // namespace tune

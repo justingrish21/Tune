@@ -1,0 +1,476 @@
+#include "ChannelList.h"
+#include "engine/Music.h"
+#include "ui/design/Theme.h"
+#include "ui/design/Fonts.h"
+#include "ui/design/Icons.h"
+#include "ui/panels/PluginWindow.h"
+
+namespace tune::ui
+{
+static constexpr int rowHeight = 56;
+static constexpr int headerHeight = 48;
+
+//==============================================================================
+class ChannelList::Row  : public juce::Component
+{
+public:
+    Row (ChannelList& o, te::AudioTrack& t) : owner (o), track (&t)
+    {
+        muteButton.setClickingTogglesState (false);
+        muteButton.setOnColour (colours().warning);
+        muteButton.onClick = [this] { project().beginUndoStep(); track->setMute (! track->isMuted (false)); refresh(); };
+        addAndMakeVisible (muteButton);
+
+        soloButton.setOnColour (colours().accent);
+        soloButton.onClick = [this] { project().beginUndoStep(); track->setSolo (! track->isSolo (false)); refresh(); };
+        addAndMakeVisible (soloButton);
+
+        nameLabel.setFont (fonts::semibold (fonts::body));
+        nameLabel.setEditable (false, true, false);
+        nameLabel.setMinimumHorizontalScale (1.0f);
+        nameLabel.setInterceptsMouseClicks (false, false); // the row handles clicks; F2 / double-click edit
+        nameLabel.onTextChange = [this]
+        {
+            auto newName = nameLabel.getText().trim();
+            auto& p = project();
+
+            if (newName.isNotEmpty() && newName != track->getName())
+            {
+                p.beginUndoStep();
+                p.renameChannel (*track, newName);
+            }
+
+            nameLabel.setText (track->getName(), juce::dontSendNotification);
+        };
+        // When the editor closes (Return/Escape), give the keyboard back to the list so shortcuts
+        // keep working. If the user clicked somewhere else, leave focus where they put it.
+        nameLabel.onEditorHide = [this]
+        {
+            auto* focused = juce::Component::getCurrentlyFocusedComponent();
+
+            if (focused == nullptr || focused == &nameLabel || nameLabel.isParentOf (focused))
+                if (auto* list = findParentComponentOfClass<ChannelList>())
+                    list->grabKeyboardFocus();
+        };
+        addAndMakeVisible (nameLabel);
+
+        if (auto* lm = track->getLevelMeterPlugin())
+            meter.setSource (&lm->measurer, lm);
+        addAndMakeVisible (meter);
+
+        volume.defaultValue = te::decibelsToVolumeFaderPosition (0.0f);
+        volume.getValue = [this] { return te::decibelsToVolumeFaderPosition (project().getChannelVolumeDb (*track)); };
+        volume.setValue = [this] (float pos) { project().setChannelVolumeDb (*track, te::volumeFaderPositionToDB (pos)); };
+        volume.format = [] (float pos) { return music::formatDb (te::volumeFaderPositionToDB (pos)); };
+        volume.onEditStart = [this] { project().beginUndoStep(); };
+        volume.setTooltip ("Volume");
+        addAndMakeVisible (volume);
+
+        pan.bipolar = true;
+        pan.defaultValue = 0.5f;
+        pan.getValue = [this] { return (project().getChannelPan (*track) + 1.0f) * 0.5f; };
+        pan.setValue = [this] (float v) { project().setChannelPan (*track, v * 2.0f - 1.0f); };
+        pan.format = [] (float v) { return music::formatPan (v * 2.0f - 1.0f); };
+        pan.onEditStart = [this] { project().beginUndoStep(); };
+        pan.setTooltip ("Pan");
+        addAndMakeVisible (pan);
+
+        windowButton.onClick = [this] { openInstrument(); };
+        addAndMakeVisible (windowButton);
+
+        refresh();
+    }
+
+    ~Row() override
+    {
+        meter.setSource (nullptr);
+    }
+
+    te::AudioTrack& getTrack() const    { return *track; }
+    bool isSelected() const             { return project().getSelectedChannel() == track.get(); }
+
+    void refresh()
+    {
+        const bool muted = track->isMuted (false);
+        muteButton.setToggleState (muted, juce::dontSendNotification);
+        muteButton.setIcon (muted ? "volume-x" : "volume-2");
+        soloButton.setToggleState (track->isSolo (false), juce::dontSendNotification);
+
+        if (! nameLabel.isBeingEdited() && nameLabel.getText() != track->getName())
+            nameLabel.setText (track->getName(), juce::dontSendNotification);
+
+        auto* instrument = project().getInstrument (*track);
+        juce::String newDetail;
+        bool missing = false;
+
+        if (instrument == nullptr)
+        {
+            newDetail = "No instrument";
+        }
+        else
+        {
+            missing = ! TuneUIBehaviour::hasEditor (*instrument);
+            newDetail = missing ? "Couldn't load " + instrument->getName() : instrument->getName();
+            const auto effects = project().getEffects (*track).size();
+            if (effects > 0)
+                newDetail << juce::String::fromUTF8 ("  \xc2\xb7  ") << effects << (effects == 1 ? " effect" : " effects");
+        }
+
+        windowButton.setEnabled (instrument != nullptr && ! missing);
+
+        if (newDetail != detail || missing != instrumentMissing || colour != track->getColour())
+        {
+            detail = newDetail;
+            instrumentMissing = missing;
+            colour = track->getColour();
+            repaint();
+        }
+
+        volume.refresh();
+        pan.refresh();
+    }
+
+    void startRenaming()
+    {
+        nameLabel.showEditor();
+    }
+
+    void openInstrument()
+    {
+        if (auto* instrument = project().getInstrument (*track))
+            if (! TuneUIBehaviour::showEditor (*instrument))
+                owner.actions.flash (instrument->getName() + " has no window to show.");
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& c = colours();
+        auto r = getLocalBounds().toFloat().reduced (metrics::s, 2.0f);
+        const bool selected = isSelected();
+
+        g.setColour (selected ? c.accentSubtle : isMouseOver (true) ? c.controlHover.withAlpha (0.45f) : c.surface);
+        g.fillRoundedRectangle (r, metrics::radius);
+
+        if (selected)
+        {
+            g.setColour (c.accent.withAlpha (0.6f));
+            g.drawRoundedRectangle (r.reduced (0.5f), metrics::radius, 1.0f);
+        }
+
+        // Colour tab
+        g.setColour (colour);
+        g.fillRoundedRectangle (r.removeFromLeft (4.0f).reduced (0.0f, 8.0f), 2.0f);
+
+        g.setColour (instrumentMissing ? c.danger : c.textSecondary);
+        g.setFont (fonts::regular (fonts::caption));
+        g.drawText (detail, detailArea, juce::Justification::topLeft, true);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (metrics::s, 2).withTrimmedLeft (4 + metrics::s).withTrimmedRight (metrics::s);
+        const int cy = r.getCentreY();
+
+        muteButton.setBounds (r.removeFromLeft (28).withSizeKeepingCentre (28, 28));
+        soloButton.setBounds (r.removeFromLeft (28).withSizeKeepingCentre (28, 28));
+        r.removeFromLeft (metrics::m);
+
+        windowButton.setBounds (r.removeFromRight (28).withSizeKeepingCentre (28, 28));
+        r.removeFromRight (metrics::m);
+        pan.setBounds (r.removeFromRight (30).withSizeKeepingCentre (30, 30));
+        r.removeFromRight (metrics::m);
+
+        const bool roomy = r.getWidth() > 420;
+        volume.setBounds (r.removeFromRight (roomy ? 150 : 100).withSizeKeepingCentre (roomy ? 150 : 100, 20));
+        r.removeFromRight (metrics::m);
+        meter.setBounds (r.removeFromRight (roomy ? 90 : 56).withSizeKeepingCentre (roomy ? 90 : 56, 8));
+        r.removeFromRight (metrics::m);
+
+        nameLabel.setBounds (r.withHeight (20).withY (cy - 19).translated (-3, 0));
+        detailArea = r.withY (cy + 2).withHeight (16);
+    }
+
+    void mouseEnter (const juce::MouseEvent&) override  { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override   { repaint(); }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        project().setSelectedChannel (track.get());
+        owner.grabKeyboardFocus();
+
+        if (e.mods.isPopupMenu())
+            showMenu();
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (nameLabel.getBounds().contains (e.getPosition()))
+            startRenaming();
+        else
+            openInstrument();
+    }
+
+private:
+    ChannelList& owner;
+    te::AudioTrack::Ptr track;
+    IconButton muteButton { "volume-2", "Mute (Alt+M)" };
+    IconButton soloButton { "headphones", "Solo (Alt+S)" };
+    IconButton windowButton { "app-window", "Show the instrument's window (Return)" };
+    juce::Label nameLabel;
+    LevelMeter meter;
+    Fader volume;
+    Knob pan;
+    juce::String detail;
+    bool instrumentMissing = false;
+    juce::Colour colour;
+    juce::Rectangle<int> detailArea;
+
+    Project& project() const    { return owner.session.project(); }
+
+    void showMenu()
+    {
+        juce::PopupMenu colourMenu;
+        for (auto col : Project::getChannelPalette())
+        {
+            juce::PopupMenu::Item item;
+            item.text = juce::String();
+            item.colour = col;
+            item.isTicked = track->getColour() == col;
+            item.action = [this, col] { project().beginUndoStep(); project().setChannelColour (*track, col); };
+
+            // A swatch as the item's icon.
+            auto swatch = std::make_unique<juce::DrawablePath>();
+            juce::Path p;
+            p.addRoundedRectangle (0.0f, 0.0f, 14.0f, 14.0f, 3.0f);
+            swatch->setPath (p);
+            swatch->setFill (col);
+            item.image = std::move (swatch);
+            item.text = "     ";
+            colourMenu.addItem (std::move (item));
+        }
+
+        juce::PopupMenu m;
+        auto* instrument = project().getInstrument (*track);
+        m.addItem ("Show Instrument Window", instrument != nullptr && TuneUIBehaviour::hasEditor (*instrument),
+                   false, [this] { openInstrument(); });
+        m.addItem ("Rename", [this] { startRenaming(); });
+        m.addSubMenu ("Colour", colourMenu);
+        m.addSeparator();
+        m.addItem ("Mute", true, track->isMuted (false), [this] { project().beginUndoStep(); track->setMute (! track->isMuted (false)); refresh(); });
+        m.addItem ("Solo", true, track->isSolo (false), [this] { project().beginUndoStep(); track->setSolo (! track->isSolo (false)); refresh(); });
+        m.addSeparator();
+        m.addItem ("Delete Channel", [this]
+        {
+            juce::Component::SafePointer<ChannelList> list (&owner);
+            te::AudioTrack::Ptr t = track;
+            // Deleting rebuilds the rows (including this one), so do it after the menu has gone.
+            juce::MessageManager::callAsync ([list, t]
+            {
+                if (list == nullptr)
+                    return;
+
+                auto& p = list->session.project();
+
+                if (p.getChannels().contains (t.get()))
+                {
+                    p.beginUndoStep();
+                    p.removeChannel (*t);
+                }
+            });
+        });
+
+        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+    }
+};
+
+//==============================================================================
+ChannelList::ChannelList (Session& s, AppActions& a) : session (s), actions (a)
+{
+    setOpaque (true);
+    setWantsKeyboardFocus (true);
+
+    addButton.setLabel ("Add Instrument");
+    addButton.onClick = [this] { actions.showAddInstrumentMenu (&addButton); };
+    addAndMakeVisible (addButton);
+
+    viewport.setViewedComponent (&rowHolder, false);
+    viewport.setScrollBarsShown (true, false);
+    viewport.setWantsKeyboardFocus (false);
+    addAndMakeVisible (viewport);
+
+    session.addListener (this);
+    attach();
+    startTimerHz (10);
+}
+
+ChannelList::~ChannelList()
+{
+    rows.clear();
+    session.project().removeListener (this);
+    session.removeListener (this);
+}
+
+void ChannelList::attach()
+{
+    session.project().addListener (this);
+    rebuild();
+}
+
+void ChannelList::sessionProjectAboutToChange()
+{
+    rows.clear();
+    session.project().removeListener (this);
+}
+
+void ChannelList::sessionProjectChanged()
+{
+    session.project().removeListener (this);
+    attach();
+}
+
+void ChannelList::rebuild()
+{
+    const auto channels = session.project().getChannels();
+    bool same = channels.size() == rows.size();
+
+    for (int i = 0; same && i < channels.size(); ++i)
+        same = &rows[i]->getTrack() == channels[i];
+
+    if (same)
+    {
+        for (auto* row : rows)
+            row->refresh();
+    }
+    else
+    {
+        rows.clear();
+
+        for (auto* t : channels)
+            rowHolder.addAndMakeVisible (rows.add (new Row (*this, *t)));
+
+        layoutRows();
+    }
+
+    repaint();
+}
+
+void ChannelList::projectSelectionChanged()
+{
+    for (auto* row : rows)
+        row->repaint();
+
+    scrollToSelected();
+}
+
+void ChannelList::scrollToSelected()
+{
+    for (auto* row : rows)
+    {
+        if (row->isSelected())
+        {
+            auto b = row->getBounds();
+            auto view = viewport.getViewArea();
+
+            if (b.getY() < view.getY())
+                viewport.setViewPosition (0, b.getY());
+            else if (b.getBottom() > view.getBottom())
+                viewport.setViewPosition (0, b.getBottom() - view.getHeight());
+        }
+    }
+}
+
+void ChannelList::startRenamingSelected()
+{
+    for (auto* row : rows)
+        if (row->isSelected())
+        {
+            scrollToSelected();
+            row->startRenaming();
+        }
+}
+
+void ChannelList::timerCallback()
+{
+    // Volume and pan aren't announced when they change (e.g. by undo), so rows poll them.
+    for (auto* row : rows)
+        row->refresh();
+}
+
+bool ChannelList::keyPressed (const juce::KeyPress& key)
+{
+    if (key.isKeyCode (juce::KeyPress::deleteKey) || key.isKeyCode (juce::KeyPress::backspaceKey))
+    {
+        auto& p = session.project();
+
+        if (auto* t = p.getSelectedChannel())
+        {
+            p.beginUndoStep();
+            p.removeChannel (*t);
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void ChannelList::paint (juce::Graphics& g)
+{
+    const auto& c = colours();
+    g.fillAll (c.window);
+
+    auto header = getLocalBounds().removeFromTop (headerHeight).reduced (metrics::l, 0);
+    g.setColour (c.textPrimary);
+    g.setFont (fonts::semibold (fonts::title));
+    g.drawText ("Channels", header, juce::Justification::centredLeft, false);
+
+    if (! rows.isEmpty())
+    {
+        g.setColour (c.textTertiary);
+        g.setFont (fonts::regular (fonts::body));
+        const auto w = juce::GlyphArrangement::getStringWidth (fonts::semibold (fonts::title), "Channels");
+        g.drawText (juce::String (rows.size()), header.withTrimmedLeft ((int) w + metrics::s), juce::Justification::centredLeft, false);
+    }
+
+    if (rows.isEmpty())
+    {
+        auto area = getLocalBounds().withTrimmedTop (headerHeight).reduced (metrics::xl);
+        auto block = area.withSizeKeepingCentre (juce::jmin (420, area.getWidth()), 150);
+
+        icons::draw (g, "piano", block.removeFromTop (40).toFloat().withSizeKeepingCentre (36.0f, 36.0f), c.textTertiary);
+        block.removeFromTop (metrics::m);
+        g.setColour (c.textPrimary);
+        g.setFont (fonts::semibold (fonts::title));
+        g.drawText ("No channels yet", block.removeFromTop (22), juce::Justification::centred, false);
+        g.setColour (c.textSecondary);
+        g.setFont (fonts::regular (fonts::body));
+        g.drawFittedText ("Click Add Instrument, or double-click an instrument in the browser. "
+                          "Then play it with your computer keyboard or a MIDI keyboard.",
+                          block.removeFromTop (44), juce::Justification::centred, 3);
+    }
+}
+
+void ChannelList::resized()
+{
+    auto r = getLocalBounds();
+    auto header = r.removeFromTop (headerHeight).reduced (metrics::l, 0);
+    addButton.setBounds (header.removeFromRight (addButton.getIdealWidth (30)).withSizeKeepingCentre (addButton.getIdealWidth (30), 30));
+
+    viewport.setBounds (r);
+    layoutRows();
+}
+
+void ChannelList::layoutRows()
+{
+    const int w = viewport.getMaximumVisibleWidth();
+    int y = 0;
+
+    for (auto* row : rows)
+    {
+        row->setBounds (0, y, w, rowHeight);
+        y += rowHeight;
+    }
+
+    rowHolder.setSize (w, y + metrics::s);
+}
+
+} // namespace tune::ui

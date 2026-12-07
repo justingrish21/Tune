@@ -1,0 +1,154 @@
+name: CI
+
+# Builds and tests Tune on every push to main and every pull request.
+# Pushes to main upload the apps as artifacts; a "v*" tag also publishes a GitHub Release.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Oldest macOS Tune must run on. PLACEHOLDER until the MacBook's version is known;
+  # the macOS job stays switched off until this is set (see CLAUDE.md, "Mac build").
+  MACOS_DEPLOYMENT_TARGET: PLACEHOLDER
+  SCCACHE_GHA_ENABLED: "true"
+
+jobs:
+  windows:
+    name: Windows (x64)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch submodules
+        shell: bash
+        run: git -c url."https://github.com/".insteadOf="git@github.com:" submodule update --init --recursive --depth 1
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Configure
+        run: >
+          cmake -S . -B build/ci -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+
+      - name: Build
+        run: cmake --build build/ci --target Tune tune_tests
+
+      - name: Test
+        run: ctest --test-dir build/ci --output-on-failure
+
+      - name: Package
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build/ci/src/Tune_artefacts/Release/Tune.exe dist/
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, README.md dist/
+          Compress-Archive -Path dist/* -DestinationPath Tune-windows-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: Tune-windows-x64
+          path: Tune-windows-x64.zip
+
+  macos:
+    name: macOS (universal)
+    # Switched off until MACOS_DEPLOYMENT_TARGET above is set to a real version.
+    if: false
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch submodules
+        run: git -c url."https://github.com/".insteadOf="git@github.com:" submodule update --init --recursive --depth 1
+
+      - name: Install Ninja
+        run: brew install ninja
+
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: macos-universal
+          max-size: 2G
+
+      - name: Configure
+        run: >
+          cmake -S . -B build/ci -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DTUNE_MACOS_DEPLOYMENT_TARGET=${{ env.MACOS_DEPLOYMENT_TARGET }}
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build
+        run: cmake --build build/ci --target Tune tune_tests
+
+      - name: Test
+        run: ctest --test-dir build/ci --output-on-failure
+
+      - name: Check universal binary and sign ad hoc
+        run: |
+          app=build/ci/src/Tune_artefacts/Release/Tune.app
+          lipo -info "$app/Contents/MacOS/Tune"
+          lipo "$app/Contents/MacOS/Tune" -verify_arch arm64 x86_64
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+
+      - name: Package
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p dist
+          cp -R build/ci/src/Tune_artefacts/Release/Tune.app dist/
+          cp LICENSE THIRD_PARTY_NOTICES.md README.md dist/
+          ditto -c -k --keepParent dist Tune-macos-universal.zip
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: Tune-macos-universal
+          path: Tune-macos-universal.zip
+
+  release:
+    name: Publish release
+    needs: [windows, macos]
+    # Runs for v* tags. The macOS job may be skipped (switched off) but must not have failed.
+    if: >
+      !cancelled() && startsWith(github.ref, 'refs/tags/v')
+      && needs.windows.result == 'success'
+      && needs.macos.result != 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" artifacts/*.zip \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Tune ${GITHUB_REF_NAME}" \
+            --generate-notes

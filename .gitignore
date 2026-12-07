@@ -1,0 +1,28 @@
+# Build output
+/build/
+/out/
+/cmake-build-*/
+CMakeUserPresets.json
+
+# IDEs and editors
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.sln.docstates
+xcuserdata/
+*.xcworkspace/
+
+# OS clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local Claude Code settings (may hold machine-specific permissions)
+.claude/settings.local.json
+
+# Test and scratch files
+/Testing/
+*.log
+*.tune.autosave

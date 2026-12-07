@@ -1,0 +1,96 @@
+#include "IconButton.h"
+#include "ui/design/Theme.h"
+#include "ui/design/Fonts.h"
+#include "ui/design/Icons.h"
+
+namespace tune::ui
+{
+IconButton::IconButton (const juce::String& iconName, const juce::String& tooltip, Style s)
+    : juce::Button (tooltip), icon (iconName), style (s)
+{
+    setTooltip (tooltip);
+    // Keyboard focus stays with the main window so shortcuts and the computer keyboard keep working.
+    setWantsKeyboardFocus (false);
+    setMouseClickGrabsKeyboardFocus (false);
+}
+
+void IconButton::setIcon (const juce::String& name)     { icon = name; repaint(); }
+void IconButton::setLabel (const juce::String& text)    { label = text; repaint(); }
+void IconButton::setStyle (Style s)                     { style = s; repaint(); }
+
+int IconButton::getIdealWidth (int height) const
+{
+    if (label.isEmpty())
+        return height;
+
+    // Mirrors the layout in paintButton, plus a little slack so the label never gets an ellipsis.
+    const auto iconSize = juce::jlimit (12.0f, 20.0f, (float) height * 0.55f);
+    const auto text = juce::GlyphArrangement::getStringWidth (fonts::medium (fonts::body), label);
+    return (int) std::ceil (2.0f * (float) metrics::s + text + 4.0f
+                              + (icon.isEmpty() ? 0.0f : iconSize + (float) metrics::s * 0.75f));
+}
+
+void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
+{
+    const auto& c = colours();
+    auto r = getLocalBounds().toFloat();
+    const bool on = getToggleState();
+    const bool enabled = isEnabled();
+
+    juce::Colour fill = juce::Colours::transparentBlack;
+    juce::Colour fg = highlighted ? c.textPrimary : c.textSecondary;
+
+    switch (style)
+    {
+        case Style::plain:
+            if (down)               fill = c.controlPressed;
+            else if (highlighted)   fill = c.controlHover;
+            if (on)                 fg = onColour.value_or (c.accent);
+            break;
+
+        case Style::filled:
+            fill = down ? c.controlPressed : highlighted ? c.controlHover : c.control;
+            fg = on ? onColour.value_or (c.accent) : c.textPrimary;
+            break;
+
+        case Style::accent:
+            fill = down ? c.accent.darker (0.1f) : highlighted ? c.accentHover : c.accent;
+            fg = c.textOnAccent;
+            break;
+    }
+
+    if (! enabled)
+    {
+        fill = fill.withMultipliedAlpha (0.5f);
+        fg = c.textTertiary;
+    }
+
+    if (! fill.isTransparent())
+    {
+        g.setColour (fill);
+        g.fillRoundedRectangle (r, metrics::radius);
+    }
+
+    const auto iconSize = juce::jlimit (12.0f, 20.0f, r.getHeight() * 0.55f);
+
+    if (label.isEmpty())
+    {
+        if (icon.isNotEmpty())
+            icons::draw (g, icon, r.withSizeKeepingCentre (iconSize, iconSize), fg);
+        return;
+    }
+
+    auto content = r.reduced ((float) metrics::s, 0.0f);
+
+    if (icon.isNotEmpty())
+    {
+        icons::draw (g, icon, content.removeFromLeft (iconSize).withSizeKeepingCentre (iconSize, iconSize), fg);
+        content.removeFromLeft ((float) metrics::s * 0.75f);
+    }
+
+    g.setColour (fg);
+    g.setFont (fonts::medium (fonts::body));
+    g.drawText (label, content, juce::Justification::centredLeft, true);
+}
+
+} // namespace tune::ui

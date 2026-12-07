@@ -1,0 +1,57 @@
+# Tune
+
+A free, cross-platform digital audio workstation for Windows and macOS, with an
+FL Studio-style workflow and a clean, Apple-like design.
+
+> Early development. Phases 1 and 2 are done: the app shell, VST3/AU plugin hosting,
+> a channel list with an effect chain per channel, and playing instruments from the
+> computer keyboard or a MIDI keyboard. There is no sequencer, piano roll or recording yet.
+
+## What works now
+
+- Transport: play/stop, tempo, time signature, loop length, metronome, CPU meter, master meter.
+- Plugins: out-of-process VST3 scanning (AU too on the Mac), a searchable browser with
+  favourites, a plugin manager (enable/disable, folders, blocked plugins).
+- Channels: add an instrument, then up to ten effects; volume, pan, mute, solo, meters,
+  rename, colour, drag to reorder effects, bypass, plugin windows, latency compensation.
+- Play the selected channel from the computer keyboard (FL's layout) or any MIDI input.
+- Projects: new, open, save, undo/redo, autosave and crash recovery.
+- Dark and light appearance with a choice of accent colour.
+- Every action has a keyboard shortcut; see `CLAUDE.md` for the list.
+
+## Known issues
+
+- Kontakt 7 (VST3, Windows) crashes Tune when its window opens. Tune autosaves first, so
+  choose **Restore** on the next launch to get your work back.
+
+## Download
+
+- **Windows:** build from source (below) for now.
+- **macOS:** a universal (Apple silicon + Intel) build comes from GitHub Actions once the
+  Mac build is switched on. It is ad-hoc signed, not notarised: the first time, right-click
+  Tune.app, choose **Open**, then **Open** again. If macOS says the app is damaged, run
+  `xattr -dr com.apple.quarantine /Applications/Tune.app`.
+
+## Building on Windows
+
+Requirements: Visual Studio 2022 with "Desktop development with C++", CMake 3.25+, Git.
+
+```
+git clone --recursive https://github.com/justingrish21/tune.git
+cd tune
+cmake --preset windows
+cmake --build --preset windows-release --target Tune
+```
+
+The app is at `build/windows/src/Tune_artefacts/Release/Tune.exe`.
+
+Run the engine tests with:
+
+```
+cmake --build --preset windows-release --target tune_tests
+ctest --preset windows-release
+```
+
+## Licence
+
+GPLv3. See `LICENSE` and `THIRD_PARTY_NOTICES.md`.

@@ -1,0 +1,98 @@
+#pragma once
+
+#include "Session.h"
+#include "AppActions.h"
+#include "ComputerKeyboard.h"
+#include "ui/shell/TransportBar.h"
+#include "ui/shell/StatusBar.h"
+#include "ui/shell/ChannelList.h"
+#include "ui/shell/Inspector.h"
+#include "ui/shell/PluginBrowser.h"
+#include "ui/panels/PanelWindow.h"
+#include "ui/design/Theme.h"
+
+namespace tune
+{
+/**
+    The main window's content: transport bar on top, browser on the left, channels in the
+    middle, inspector on the right, status bar at the bottom.
+
+    It is also where every command is described (name, shortcut, menu) and performed, and
+    it carries out the AppActions the panels ask for.
+*/
+class MainComponent  : public juce::Component,
+                       public juce::ApplicationCommandTarget,
+                       public juce::MenuBarModel,
+                       public AppActions,
+                       private Session::Listener,
+                       private juce::Timer
+{
+public:
+    MainComponent (Session&, juce::ApplicationCommandManager&, ComputerKeyboard&);
+    ~MainComponent() override;
+
+    void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    void resized() override;
+
+    /// The window title for the current project ("Song — Edited").
+    juce::String getWindowTitle() const;
+
+    // ApplicationCommandTarget
+    juce::ApplicationCommandTarget* getNextCommandTarget() override     { return juce::JUCEApplication::getInstance(); }
+    void getAllCommands (juce::Array<juce::CommandID>&) override;
+    void getCommandInfo (juce::CommandID, juce::ApplicationCommandInfo&) override;
+    bool perform (const InvocationInfo&) override;
+
+    // MenuBarModel
+    juce::StringArray getMenuBarNames() override;
+    juce::PopupMenu getMenuForIndex (int index, const juce::String& name) override;
+    void menuItemSelected (int menuItemID, int topLevelMenuIndex) override;
+
+    // AppActions
+    void addInstrument (const juce::PluginDescription&) override;
+    void addEffect (const juce::PluginDescription&) override;
+    void showAddInstrumentMenu (juce::Component* target) override;
+    void showAddEffectMenu (juce::Component* target) override;
+    void showPluginManager() override;
+    void startRenamingSelectedChannel() override;
+    void flash (const juce::String&) override;
+
+private:
+    Session& session;
+    juce::ApplicationCommandManager& commandManager;
+    ComputerKeyboard& keyboard;
+
+    ui::TransportBar transport;
+    ui::PluginBrowser browser;
+    ui::ChannelList channels;
+    ui::Inspector inspector;
+    juce::Viewport inspectorView;
+    ui::StatusBar statusBar;
+   #if ! JUCE_MAC
+    juce::MenuBarComponent menuBar { this };
+   #endif
+
+    std::unique_ptr<ui::PanelWindow> audioSettingsWindow, pluginManagerWindow;
+
+    // Panel slide animation: 0 = hidden, 1 = shown.
+    bool browserShown = true, inspectorShown = true;
+    float browserAmount = 1.0f, inspectorAmount = 1.0f;
+    juce::String lastTitle;
+
+    void showAudioSettings();
+    void setBrowserShown (bool);
+    void setInspectorShown (bool);
+    void toggleAppearance();
+    void setAccent (ui::Accent);
+    void selectAdjacentChannel (int delta);
+    void showInstrumentWindow();
+    void updateWindowTitle();
+
+    void sessionProjectChanged() override;
+    void timerCallback() override;
+
+    JUCE_DECLARE_NON_COPYABLE (MainComponent)
+};
+
+} // namespace tune

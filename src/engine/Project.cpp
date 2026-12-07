@@ -1,0 +1,652 @@
+#include "Project.h"
+#include "TuneEngine.h"
+#include "PluginCatalog.h"
+
+namespace tune
+{
+namespace ids
+{
+    static const juce::Identifier TUNE ("TUNE");
+    static const juce::Identifier version ("version");
+    static const juce::Identifier loopBars ("loopBars");
+}
+
+static const juce::Colour channelColours[] =
+{
+    juce::Colour (0xff5e9cff), juce::Colour (0xffb98aff), juce::Colour (0xffff7aa8), juce::Colour (0xffff9f5a),
+    juce::Colour (0xffffd166), juce::Colour (0xff5fd39a), juce::Colour (0xff4fd1d9), juce::Colour (0xffa0a7b4)
+};
+
+juce::Array<juce::Colour> Project::getChannelPalette()
+{
+    return juce::Array<juce::Colour> (channelColours, juce::numElementsInArray (channelColours));
+}
+
+static bool isValidEditFile (const juce::File& f, juce::String& error)
+{
+    if (! f.existsAsFile())
+    {
+        error = "The file \"" + f.getFullPathName() + "\" doesn't exist.";
+        return false;
+    }
+
+    auto xml = juce::parseXML (f);
+
+    if (xml == nullptr || ! xml->hasTagName (te::IDs::EDIT.toString()))
+    {
+        error = "\"" + f.getFileName() + "\" isn't a Tune project, or it is damaged.";
+        return false;
+    }
+
+    return true;
+}
+
+//==============================================================================
+std::unique_ptr<Project> Project::createNew (TuneEngine& engine)
+{
+    auto edit = te::createEmptyEdit (engine.get(), juce::File());
+
+    // Tracktion starts new Edits with an audio track; Tune starts with no channels.
+    for (auto* t : te::getAudioTracks (*edit))
+        edit->deleteTrack (t);
+
+    return std::unique_ptr<Project> (new Project (engine, std::move (edit), {}));
+}
+
+std::unique_ptr<Project> Project::load (TuneEngine& engine, const juce::File& f, juce::String& error)
+{
+    if (! isValidEditFile (f, error))
+        return {};
+
+    auto edit = te::loadEditFromFile (engine.get(), f);
+
+    if (edit == nullptr)
+    {
+        error = "Couldn't open \"" + f.getFileName() + "\".";
+        return {};
+    }
+
+    return std::unique_ptr<Project> (new Project (engine, std::move (edit), f));
+}
+
+std::unique_ptr<Project> Project::loadRecovered (TuneEngine& engine, const juce::File& autosave,
+                                                 const juce::File& original, juce::String& error)
+{
+    auto p = load (engine, autosave, error);
+
+    if (p != nullptr)
+    {
+        p->file = original;
+        p->forceUnsaved = true;
+    }
+
+    return p;
+}
+
+Project::Project (TuneEngine& e, std::unique_ptr<te::Edit> ed, juce::File f)
+    : tuneEngine (e), edit (std::move (ed)), file (std::move (f))
+{
+    edit->editFileRetriever = [this] { return file; };
+    edit->playInStopEnabled = true;
+    edit->clickTrackEmphasiseBars = true;
+
+    initialiseTuneState();
+    ensureMasterMeter();
+    updateLoopRange();
+
+    if (auto channels = getChannels(); ! channels.isEmpty())
+        selectedChannelID = channels.getFirst()->itemID;
+
+    // Opening a project must not leave anything to undo or flag it as edited.
+    edit->getUndoManager().clearUndoHistory();
+    edit->resetChangedStatus();
+
+    edit->getTransport().ensureContextAllocated();
+    edit->state.addListener (this);
+}
+
+Project::~Project()
+{
+    cancelPendingUpdate();
+    edit->state.removeListener (this);
+    edit->getTransport().stop (false, true);
+    masterMeterPlugin = nullptr;
+    edit.reset();
+}
+
+void Project::initialiseTuneState()
+{
+    tuneState = edit->state.getOrCreateChildWithName (ids::TUNE, nullptr);
+    tuneState.setProperty (ids::version, 1, nullptr);
+    loopBars.referTo (tuneState, ids::loopBars, nullptr, defaultLoopBars);
+}
+
+void Project::ensureMasterMeter()
+{
+    auto& masterList = edit->getMasterPluginList();
+
+    for (auto* p : masterList)
+        if (dynamic_cast<te::LevelMeterPlugin*> (p) != nullptr)
+            masterMeterPlugin = p;
+
+    if (masterMeterPlugin == nullptr)
+        if ((masterMeterPlugin = edit->getPluginCache().createNewPlugin (te::LevelMeterPlugin::xmlTypeName, {})))
+            masterList.insertPlugin (masterMeterPlugin, -1, nullptr);
+}
+
+//==============================================================================
+juce::String Project::getName() const
+{
+    return file == juce::File() ? juce::String ("Untitled") : file.getFileNameWithoutExtension();
+}
+
+bool Project::hasUnsavedChanges() const
+{
+    return forceUnsaved || changeCounter != savedChangeCounter || edit->hasChangedSinceSaved();
+}
+
+bool Project::save()
+{
+    return file != juce::File() && writeTo (file);
+}
+
+bool Project::saveAs (const juce::File& f)
+{
+    return writeTo (f.withFileExtension (fileExtension));
+}
+
+bool Project::writeTo (const juce::File& target)
+{
+    // Let Tracktion finish any change notifications first, so nothing it does in response
+    // lands after the save and marks the project edited again.
+    edit->getUndoManager().dispatchPendingMessages();
+    flushPluginState();
+    auto xml = edit->state.createXml();
+
+    if (xml == nullptr || ! target.getParentDirectory().createDirectory())
+        return false;
+
+    juce::TemporaryFile temp (target);
+
+    if (! xml->writeTo (temp.getFile()) || ! temp.overwriteTargetFileWithTemporary())
+        return false;
+
+    file = target;
+    forceUnsaved = false;
+    savedChangeCounter = changeCounter;
+    edit->resetChangedStatus();
+    return true;
+}
+
+std::unique_ptr<juce::XmlElement> Project::createSnapshot()
+{
+    flushPluginState();
+    return edit->state.createXml();
+}
+
+void Project::flushPluginState()
+{
+    // Writing plugin state into the tree is bookkeeping, not an edit.
+    const juce::ScopedValueSetter<bool> svs (ignoreTreeChanges, true);
+    edit->flushState();
+}
+
+//==============================================================================
+void Project::beginUndoStep()   { edit->getUndoManager().beginNewTransaction(); }
+bool Project::canUndo() const   { return edit->getUndoManager().canUndo(); }
+bool Project::canRedo() const   { return edit->getUndoManager().canRedo(); }
+void Project::undo()            { edit->undo(); }
+void Project::redo()            { edit->redo(); }
+
+//==============================================================================
+void Project::play()
+{
+    edit->getTransport().play (false);
+}
+
+void Project::stop()
+{
+    // Like FL Studio: stopping returns the playhead to the start.
+    auto& transport = edit->getTransport();
+    transport.stop (false, false);
+    transport.setPosition (te::TimePosition());
+}
+
+void Project::togglePlay()
+{
+    if (isPlaying()) stop();
+    else             play();
+}
+
+bool Project::isPlaying() const
+{
+    return edit->getTransport().isPlaying();
+}
+
+double Project::getPositionSeconds() const
+{
+    return edit->getTransport().getPosition().inSeconds();
+}
+
+void Project::returnToStart()
+{
+    edit->getTransport().setPosition (te::TimePosition());
+}
+
+double Project::getBpm() const
+{
+    return edit->tempoSequence.getTempo (0)->getBpm();
+}
+
+void Project::setBpm (double bpm)
+{
+    bpm = juce::jlimit (te::TempoSetting::minBPM, te::TempoSetting::maxBPM, bpm);
+
+    if (std::abs (bpm - getBpm()) > 1.0e-6)
+        edit->tempoSequence.getTempo (0)->setBpm (bpm);
+}
+
+int Project::getTimeSigNumerator() const    { return edit->tempoSequence.getTimeSig (0)->numerator; }
+int Project::getTimeSigDenominator() const  { return edit->tempoSequence.getTimeSig (0)->denominator; }
+
+void Project::setTimeSignature (int numerator, int denominator)
+{
+    numerator = juce::jlimit (1, 32, numerator);
+
+    if (! juce::isPowerOfTwo (denominator) || denominator < 1 || denominator > 32)
+        denominator = 4;
+
+    auto* ts = edit->tempoSequence.getTimeSig (0);
+
+    if (ts->numerator != numerator || ts->denominator != denominator)
+        ts->setStringTimeSig (juce::String (numerator) + "/" + juce::String (denominator));
+}
+
+bool Project::isLoopEnabled() const
+{
+    return edit->getTransport().looping.get();
+}
+
+void Project::setLoopEnabled (bool shouldLoop)
+{
+    updateLoopRange();
+    edit->getTransport().looping = shouldLoop;
+}
+
+int Project::getLoopBars() const
+{
+    return loopBars.get();
+}
+
+void Project::setLoopBars (int bars)
+{
+    loopBars = juce::jlimit (1, 256, bars);
+    updateLoopRange();
+}
+
+void Project::updateLoopRange()
+{
+    auto end = edit->tempoSequence.toTime (te::tempo::BarsAndBeats { loopBars.get(), {} });
+    edit->getTransport().setLoopRange ({ te::TimePosition(), end });
+}
+
+bool Project::isMetronomeEnabled() const
+{
+    return edit->clickTrackEnabled.get();
+}
+
+void Project::setMetronomeEnabled (bool shouldBeOn)
+{
+    edit->clickTrackEnabled = shouldBeOn;
+}
+
+std::pair<int, double> Project::getBarAndBeat() const
+{
+    auto bb = edit->tempoSequence.toBarsAndBeats (edit->getTransport().getPosition());
+    return { bb.bars, bb.beats.inBeats() };
+}
+
+//==============================================================================
+juce::Array<te::AudioTrack*> Project::getChannels() const
+{
+    return te::getAudioTracks (*edit);
+}
+
+te::Plugin::Ptr Project::createPlugin (const juce::PluginDescription& desc, juce::String& error)
+{
+    if (tuneEngine.getPluginCatalog().isDisabled (PluginCatalog::idOf (desc)))
+    {
+        error = desc.name + " is turned off in the Plugin Manager.";
+        return {};
+    }
+
+    const auto type = te::PluginManager::isBuiltInPlugin (desc) ? desc.fileOrIdentifier
+                                                                 : juce::String (te::ExternalPlugin::xmlTypeName);
+    auto plugin = edit->getPluginCache().createNewPlugin (type, desc);
+
+    if (plugin == nullptr)
+    {
+        error = "Couldn't create " + desc.name + ".";
+        return {};
+    }
+
+    if (auto ext = dynamic_cast<te::ExternalPlugin*> (plugin.get()))
+    {
+        if (ext->getAudioPluginInstance() == nullptr && ! ext->isInitialisingAsync())
+        {
+            error = desc.name + " couldn't be loaded";
+            auto reason = ext->getLoadError();
+            error += reason.isNotEmpty() ? ": " + reason : juce::String (".");
+            return {};
+        }
+    }
+
+    return plugin;
+}
+
+te::AudioTrack* Project::addInstrumentChannel (const juce::PluginDescription& desc, juce::String& error)
+{
+    auto plugin = createPlugin (desc, error);
+
+    if (plugin == nullptr)
+        return nullptr;
+
+    auto existing = getChannels();
+    auto track = edit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr);
+
+    if (track == nullptr)
+    {
+        error = "This project can't hold any more channels.";
+        return nullptr;
+    }
+
+    juce::StringArray names;
+    for (auto* t : existing)
+        names.add (t->getName());
+
+    auto name = desc.name;
+    for (int n = 2; names.contains (name); ++n)
+        name = desc.name + " " + juce::String (n);
+
+    track->setName (name);
+    track->setColour (channelColours[existing.size() % juce::numElementsInArray (channelColours)]);
+    track->pluginList.insertPlugin (plugin, 0, nullptr);
+
+    setSelectedChannel (track.get());
+    return track.get();
+}
+
+void Project::removeChannel (te::AudioTrack& track)
+{
+    const bool wasSelected = track.itemID == selectedChannelID;
+    edit->deleteTrack (&track);
+
+    if (wasSelected)
+    {
+        auto channels = getChannels();
+        setSelectedChannel (channels.isEmpty() ? nullptr : channels.getLast());
+    }
+}
+
+void Project::renameChannel (te::AudioTrack& track, const juce::String& newName)
+{
+    auto trimmed = newName.trim();
+
+    if (trimmed.isNotEmpty() && trimmed != track.getName())
+        track.setName (trimmed);
+}
+
+void Project::setChannelColour (te::AudioTrack& track, juce::Colour c)
+{
+    track.setColour (c);
+}
+
+float Project::getChannelVolumeDb (te::AudioTrack& track) const
+{
+    auto* vp = track.getVolumePlugin();
+    return vp != nullptr ? te::volumeFaderPositionToDB (vp->volume.get()) : 0.0f;
+}
+
+void Project::setChannelVolumeDb (te::AudioTrack& track, float db)
+{
+    // Written straight to the saved state (not through the automatable parameter, which
+    // updates asynchronously) so the change lands in the current undo step.
+    if (auto* vp = track.getVolumePlugin())
+    {
+        vp->volume = juce::jlimit (0.0f, 1.0f, te::decibelsToVolumeFaderPosition (db));
+        vp->volParam->updateFromAttachedValue(); // the audio follows at once, not on the next message
+    }
+}
+
+float Project::getChannelPan (te::AudioTrack& track) const
+{
+    auto* vp = track.getVolumePlugin();
+    return vp != nullptr ? vp->pan.get() : 0.0f;
+}
+
+void Project::setChannelPan (te::AudioTrack& track, float pan)
+{
+    if (auto* vp = track.getVolumePlugin())
+    {
+        vp->pan = juce::jlimit (-1.0f, 1.0f, pan);
+        vp->panParam->updateFromAttachedValue();
+    }
+}
+
+te::Plugin* Project::getInstrument (te::AudioTrack& track) const
+{
+    for (auto* p : track.pluginList)
+        if (p->isSynth())
+            return p;
+
+    return nullptr;
+}
+
+static bool isChannelInternalPlugin (te::Plugin& p)
+{
+    return dynamic_cast<te::VolumeAndPanPlugin*> (&p) != nullptr
+        || dynamic_cast<te::LevelMeterPlugin*> (&p) != nullptr;
+}
+
+juce::Array<te::Plugin*> Project::getEffects (te::AudioTrack& track) const
+{
+    juce::Array<te::Plugin*> result;
+    auto* instrument = getInstrument (track);
+
+    for (auto* p : track.pluginList)
+        if (p != instrument && ! isChannelInternalPlugin (*p))
+            result.add (p);
+
+    return result;
+}
+
+int Project::findVolumePluginIndex (te::AudioTrack& track) const
+{
+    int i = 0;
+
+    for (auto* p : track.pluginList)
+    {
+        if (dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr)
+            return i;
+
+        ++i;
+    }
+
+    return -1;
+}
+
+te::Plugin* Project::addEffect (te::AudioTrack& track, const juce::PluginDescription& desc, juce::String& error)
+{
+    if (getEffects (track).size() >= maxEffectSlots)
+    {
+        error = "Each channel holds up to " + juce::String (maxEffectSlots) + " effects.";
+        return nullptr;
+    }
+
+    auto plugin = createPlugin (desc, error);
+
+    if (plugin == nullptr)
+        return nullptr;
+
+    track.pluginList.insertPlugin (plugin, findVolumePluginIndex (track), nullptr);
+    return plugin.get();
+}
+
+void Project::removePlugin (te::Plugin& plugin)
+{
+    plugin.deleteFromParent();
+}
+
+void Project::moveEffect (te::AudioTrack& track, int fromIndex, int toIndex)
+{
+    auto effects = getEffects (track);
+
+    if (! juce::isPositiveAndBelow (fromIndex, effects.size())
+         || ! juce::isPositiveAndBelow (toIndex, effects.size())
+         || fromIndex == toIndex)
+        return;
+
+    auto parent = effects[fromIndex]->state.getParent();
+    parent.moveChild (parent.indexOf (effects[fromIndex]->state),
+                      parent.indexOf (effects[toIndex]->state),
+                      &edit->getUndoManager());
+}
+
+te::AudioTrack* Project::getSelectedChannel() const
+{
+    for (auto* t : getChannels())
+        if (t->itemID == selectedChannelID)
+            return t;
+
+    return nullptr;
+}
+
+void Project::setSelectedChannel (te::AudioTrack* track)
+{
+    auto newID = track != nullptr ? track->itemID : te::EditItemID();
+
+    if (newID != selectedChannelID)
+    {
+        selectedChannelID = newID;
+        selectionDirty = true;
+        triggerAsyncUpdate();
+    }
+}
+
+te::LevelMeasurer* Project::getMasterMeter() const
+{
+    if (auto meter = dynamic_cast<te::LevelMeterPlugin*> (masterMeterPlugin.get()))
+        return &meter->measurer;
+
+    return nullptr;
+}
+
+//==============================================================================
+static bool isInputRouting (juce::ValueTree t)
+{
+    for (; t.isValid(); t = t.getParent())
+        if (t.hasType (te::IDs::INPUTDEVICES) || t.hasType (te::IDs::INPUTDEVICE) || t.hasType (te::IDs::INPUTDEVICEDESTINATION))
+            return true;
+
+    return false;
+}
+
+bool Project::shouldIgnore (const juce::ValueTree& tree) const
+{
+    return ignoreTreeChanges || isInputRouting (tree);
+}
+
+void Project::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property)
+{
+    if (shouldIgnore (tree))
+        return;
+
+    if (tree.hasType (te::IDs::TRANSPORT))
+    {
+        if (property == te::IDs::looping)
+        {
+            transportDirty = true;
+            triggerAsyncUpdate();
+        }
+
+        return; // play position etc. are not project edits
+    }
+
+    ++changeCounter;
+
+    if (tree.hasType (te::IDs::TEMPO) || tree.hasType (te::IDs::TIMESIG)
+         || tree.hasType (ids::TUNE) || tree.hasType (te::IDs::CLICKTRACK))
+    {
+        if (tree.hasType (te::IDs::TEMPO) || tree.hasType (te::IDs::TIMESIG))
+            updateLoopRange();
+
+        transportDirty = true;
+    }
+    else if (property == te::IDs::name || property == te::IDs::colour || property == te::IDs::mute
+              || property == te::IDs::solo || property == te::IDs::enabled)
+    {
+        structureDirty = true;
+    }
+    else
+    {
+        return;
+    }
+
+    triggerAsyncUpdate();
+}
+
+void Project::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& child)
+{
+    if (shouldIgnore (parent) || isInputRouting (child))
+        return;
+
+    ++changeCounter;
+    structureDirty = true;
+    triggerAsyncUpdate();
+}
+
+void Project::valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree& child, int)
+{
+    if (shouldIgnore (parent) || isInputRouting (child))
+        return;
+
+    ++changeCounter;
+    structureDirty = true;
+    triggerAsyncUpdate();
+}
+
+void Project::valueTreeChildOrderChanged (juce::ValueTree& parent, int, int)
+{
+    if (shouldIgnore (parent))
+        return;
+
+    ++changeCounter;
+    structureDirty = true;
+    triggerAsyncUpdate();
+}
+
+void Project::handleAsyncUpdate()
+{
+    if (structureDirty && getSelectedChannel() == nullptr)
+    {
+        auto channels = getChannels();
+        auto newID = channels.isEmpty() ? te::EditItemID() : channels.getLast()->itemID;
+
+        if (newID != selectedChannelID)
+        {
+            selectedChannelID = newID;
+            selectionDirty = true;
+        }
+    }
+
+    if (std::exchange (structureDirty, false))
+        listeners.call ([] (Listener& l) { l.projectStructureChanged(); });
+
+    if (std::exchange (transportDirty, false))
+        listeners.call ([] (Listener& l) { l.projectTransportSettingsChanged(); });
+
+    if (std::exchange (selectionDirty, false))
+        listeners.call ([] (Listener& l) { l.projectSelectionChanged(); });
+}
+
+} // namespace tune

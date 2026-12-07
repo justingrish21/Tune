@@ -1,0 +1,38 @@
+#pragma once
+
+#include "engine/TracktionIncludes.h"
+
+namespace tune::ui
+{
+/**
+    Stereo peak meter fed by a Tracktion LevelMeasurer. The audio thread writes levels into
+    the measurer's client; this component polls it on a timer, so nothing here touches
+    the audio thread. Instant attack, 24 dB/s release, 1.5 s peak hold.
+*/
+class LevelMeter  : public juce::Component,
+                    private juce::Timer
+{
+public:
+    explicit LevelMeter (bool vertical = false);
+    ~LevelMeter() override;
+
+    /// keepAlive holds the plugin that owns the measurer so it can't disappear underneath us.
+    void setSource (te::LevelMeasurer*, te::Plugin::Ptr keepAlive = {});
+
+    void paint (juce::Graphics&) override;
+
+private:
+    const bool vertical;
+    te::LevelMeasurer* measurer = nullptr;
+    te::Plugin::Ptr owner;
+    te::LevelMeasurer::Client client;
+
+    std::array<float, 2> levelDb { -100.0f, -100.0f }, peakDb { -100.0f, -100.0f };
+    std::array<double, 2> peakTime {};
+    double lastTick = 0.0;
+
+    void timerCallback() override;
+    void drawBar (juce::Graphics&, juce::Rectangle<float>, float db, float peak);
+};
+
+} // namespace tune::ui

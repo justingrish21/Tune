@@ -1,0 +1,70 @@
+# ------------------------------------------------------------------------------
+# The Tune app. Included from src/CMakeLists.txt.
+# ------------------------------------------------------------------------------
+set(TUNE_RESOURCE_DIR "${PROJECT_SOURCE_DIR}/resources")
+
+file(GLOB TUNE_FONT_FILES CONFIGURE_DEPENDS "${TUNE_RESOURCE_DIR}/fonts/*.ttf")
+file(GLOB TUNE_ICON_FILES CONFIGURE_DEPENDS "${TUNE_RESOURCE_DIR}/icons/*.svg")
+
+juce_add_binary_data(tune_resources
+    HEADER_NAME TuneBinaryData.h
+    NAMESPACE TuneBinaryData
+    SOURCES ${TUNE_FONT_FILES} ${TUNE_ICON_FILES})
+set_target_properties(tune_resources PROPERTIES FOLDER "Tune")
+
+juce_add_gui_app(Tune
+    PRODUCT_NAME "Tune"
+    COMPANY_NAME "Tune"
+    BUNDLE_ID "com.justingrish.tune"
+    VERSION "${PROJECT_VERSION}"
+    # Recording arrives in phase 6; the usage text has to be in Info.plist before macOS
+    # will let any app open an audio input.
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Tune uses audio inputs to record and monitor audio."
+    DOCUMENT_EXTENSIONS tune)
+
+target_sources(Tune PRIVATE
+    app/Main.cpp
+    app/CommandIDs.h
+    app/AppActions.h
+    app/Session.h                   app/Session.cpp
+    app/MainComponent.h             app/MainComponent.cpp
+    app/ComputerKeyboard.h          app/ComputerKeyboard.cpp
+
+    ui/design/Theme.h               ui/design/Theme.cpp
+    ui/design/Fonts.h               ui/design/Fonts.cpp
+    ui/design/Icons.h               ui/design/Icons.cpp
+    ui/design/TuneLookAndFeel.h     ui/design/TuneLookAndFeel.cpp
+
+    ui/controls/IconButton.h        ui/controls/IconButton.cpp
+    ui/controls/ValueField.h        ui/controls/ValueField.cpp
+    ui/controls/Knob.h              ui/controls/Knob.cpp
+    ui/controls/Fader.h             ui/controls/Fader.cpp
+    ui/controls/LevelMeter.h        ui/controls/LevelMeter.cpp
+    ui/controls/ReadoutBubble.h     ui/controls/ReadoutBubble.cpp
+    ui/controls/SearchField.h       ui/controls/SearchField.cpp
+
+    ui/shell/TransportBar.h         ui/shell/TransportBar.cpp
+    ui/shell/StatusBar.h            ui/shell/StatusBar.cpp
+    ui/shell/ChannelList.h          ui/shell/ChannelList.cpp
+    ui/shell/Inspector.h            ui/shell/Inspector.cpp
+    ui/shell/PluginBrowser.h        ui/shell/PluginBrowser.cpp
+
+    ui/panels/AudioSettings.h       ui/panels/AudioSettings.cpp
+    ui/panels/PluginManager.h       ui/panels/PluginManager.cpp
+    ui/panels/PluginWindow.h        ui/panels/PluginWindow.cpp
+    ui/panels/PanelWindow.h         ui/panels/PanelWindow.cpp)
+
+target_include_directories(Tune PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+
+target_compile_definitions(Tune PRIVATE
+    JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=0)
+
+target_link_libraries(Tune PRIVATE tune_core tune_resources tune_warnings)
+
+set_target_properties(Tune PROPERTIES FOLDER "Tune")
+
+if(MSVC)
+    # Windows: a GUI app without a console window.
+    set_target_properties(Tune PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()

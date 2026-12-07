@@ -1,0 +1,65 @@
+#pragma once
+
+#include "TracktionIncludes.h"
+
+namespace tune
+{
+class PluginCatalog;
+
+/**
+    Owns the Tracktion Engine instance and Tune's engine-wide services.
+
+    Message-thread object. Nothing here runs on the audio thread: Tracktion owns the
+    audio graph and Tune only talks to it through Tracktion's thread-safe APIs.
+*/
+class TuneEngine
+{
+public:
+    struct Options
+    {
+        /// Folder for settings, plugin list and autosaves. Defaults to the user's app data folder.
+        juce::File settingsFolder;
+
+        /// Open the system audio/MIDI devices. Tests turn this off.
+        bool initialiseDevices = true;
+
+        /// Scan plugins in a child process (the app). Tests scan nothing so turn it off.
+        bool scanPluginsOutOfProcess = true;
+
+        /// Supplies plugin editor windows. Null gives Tracktion's default (no windows).
+        std::unique_ptr<te::UIBehaviour> uiBehaviour;
+    };
+
+    explicit TuneEngine (Options);
+    ~TuneEngine();
+
+    te::Engine& get() noexcept                  { return *engine; }
+    PluginCatalog& getPluginCatalog() noexcept  { return *pluginCatalog; }
+
+    /// Tune's own preferences live in the same file as Tracktion's settings, under "tune." keys.
+    juce::PropertiesFile& getSettings();
+    juce::File getSettingsFolder() const        { return settingsFolder; }
+
+    /// The virtual MIDI input the computer keyboard plays through.
+    te::MidiInputDevice* getComputerKeyboardDevice() const;
+    /// Tracktion's virtual device that merges every enabled hardware MIDI input.
+    te::MidiInputDevice* getAllHardwareMidiDevice() const;
+
+    /// Fraction of the audio callback's time budget in use, 0..1. Safe to call from the UI.
+    float getCpuUsage() const;
+
+    static constexpr const char* computerKeyboardDeviceName = "Tune Computer Keyboard";
+
+private:
+    juce::File settingsFolder;
+    struct Behaviour;
+    Behaviour* behaviour = nullptr; // owned by the engine
+    std::unique_ptr<te::Engine> engine;
+    std::unique_ptr<PluginCatalog> pluginCatalog;
+
+    void setUpMidiDevices();
+
+    JUCE_DECLARE_NON_COPYABLE (TuneEngine)
+};
+
+} // namespace tune
