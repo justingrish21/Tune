@@ -27,6 +27,9 @@ public:
     /// Lowest and highest notes the keys currently play, e.g. "C4 – E6".
     juce::String describeRange() const;
 
+    /// Names of the notes being held right now ("C5 E5 G5"), empty if none.
+    juce::String describeHeldNotes() const;
+
     /// Releases every held note (focus lost, window deactivated, channel changed).
     void releaseAll();
 

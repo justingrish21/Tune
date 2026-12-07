@@ -550,8 +550,8 @@ bool MainComponent::perform (const InvocationInfo& info)
         case selectNextChannel:     selectAdjacentChannel (1); break;
         case selectPreviousChannel: selectAdjacentChannel (-1); break;
         case commands::showInstrumentWindow:  showInstrumentWindow(); break;
-        case toggleMute:            if (auto* t = p.getSelectedChannel()) { p.beginUndoStep(); t->setMute (! t->isMuted (false)); } break;
-        case toggleSolo:            if (auto* t = p.getSelectedChannel()) { p.beginUndoStep(); t->setSolo (! t->isSolo (false)); } break;
+        case toggleMute:            if (auto* t = p.getSelectedChannel()) t->setMute (! t->isMuted (false)); break;
+        case toggleSolo:            if (auto* t = p.getSelectedChannel()) t->setSolo (! t->isSolo (false)); break;
 
         case toggleBrowser:         setBrowserShown (! browserShown); break;
         case toggleInspector:       setInspectorShown (! inspectorShown); break;

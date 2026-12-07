@@ -24,6 +24,13 @@ void LiveInput::routeTo (Project* project, te::AudioTrack* track)
     auto* keyboard = engine.getComputerKeyboardDevice();
     auto* hardware = engine.getAllHardwareMidiDevice();
 
+    // Tracktion recreates its MIDI devices whenever it rescans them, and a recreated virtual
+    // device can come back in "automatic" monitoring (audible only while armed), so the keys
+    // reach the track but make no sound. Live play needs "on"; this is a no-op when it already is.
+    for (auto* device : { keyboard, hardware })
+        if (device != nullptr)
+            device->setMonitorMode (te::InputDevice::MonitorMode::on);
+
     for (auto* instance : edit.getAllInputDevices())
     {
         auto* device = &instance->getInputDevice();
@@ -38,6 +45,10 @@ void LiveInput::routeTo (Project* project, te::AudioTrack* track)
         if (track != nullptr && ! instance->getTargets().contains (track->itemID))
             [[maybe_unused]] auto r = instance->setTarget (track->itemID, false, nullptr);
     }
+
+    // Rebuild the playback graph so it includes the new live-input route (as Tracktion's
+    // MIDI recording demo does); without this, keys can reach a channel that isn't listening.
+    edit.restartPlayback();
 }
 
 void LiveInput::send (const juce::MidiMessage& m)

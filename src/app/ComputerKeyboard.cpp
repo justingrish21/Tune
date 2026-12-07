@@ -54,6 +54,16 @@ juce::String ComputerKeyboard::describeRange() const
     return music::noteName (low) + juce::String (juce::CharPointer_UTF8 (" \xe2\x80\x93 ")) + music::noteName (high);
 }
 
+juce::String ComputerKeyboard::describeHeldNotes() const
+{
+    juce::StringArray names;
+
+    for (auto& h : held)
+        names.add (music::noteName (h.note));
+
+    return names.joinIntoString (" ");
+}
+
 void ComputerKeyboard::releaseAll()
 {
     for (auto& h : held)

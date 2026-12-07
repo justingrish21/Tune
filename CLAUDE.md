@@ -83,9 +83,17 @@ until then.
   plugin is added (before its window opens); crashes write a stack trace to
   `<settings folder>/Crash.log` (Windows: `%APPDATA%\Tune`, Mac:
   `~/Library/Application Support/Tune`).
-- Known: Kontakt 7's VST3 (Windows) calls abort() inside its own `createView` in Tune
-  (stderr: `cannot resolve resource: resources_ENG`, then a ZeroMQ `epoll.cpp:100`
-  assertion). Not caught yet; see the phase 1+2 review notes.
+- **Kontakt 7 on the Windows dev PC: the Kontakt install is broken, not Tune.** The Kontakt 7
+  standalone app (7.10.6) crashes on launch exactly as the VST3 does inside Tune: stderr
+  `cannot resolve resource: resources_ENG`, then a ZeroMQ `epoll.cpp:100` assertion, then
+  abort() (0x40000015). Don't spend time on it in Tune; test with Surge XT instead.
+- Live play: an input device instance needs a target track, `track.acceptsInput()` and
+  `MonitorMode::on` (`automatic` only plays while armed). Tracktion recreates MIDI devices
+  on every rescan and a recreated virtual device can come back as `automatic`, so
+  `LiveInput::routeTo` re-applies `on` each time and then calls `edit.restartPlayback()`.
+- Real-plugin render test: `tune_tests "[external]"` loads Surge XT (or the VST3 in
+  `TUNE_TEST_INSTRUMENT`), plays a note offline and checks the output isn't silent. Hidden
+  from the default run and CI, which have no plugins installed.
 
 ## Shortcuts
 

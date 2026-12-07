@@ -18,11 +18,11 @@ public:
     {
         muteButton.setClickingTogglesState (false);
         muteButton.setOnColour (colours().warning);
-        muteButton.onClick = [this] { project().beginUndoStep(); track->setMute (! track->isMuted (false)); refresh(); };
+        muteButton.onClick = [this] { track->setMute (! track->isMuted (false)); refresh(); };
         addAndMakeVisible (muteButton);
 
         soloButton.setOnColour (colours().accent);
-        soloButton.onClick = [this] { project().beginUndoStep(); track->setSolo (! track->isSolo (false)); refresh(); };
+        soloButton.onClick = [this] { track->setSolo (! track->isSolo (false)); refresh(); };
         addAndMakeVisible (soloButton);
 
         nameLabel.setFont (fonts::semibold (fonts::body));
@@ -256,8 +256,8 @@ private:
         m.addItem ("Rename", [this] { startRenaming(); });
         m.addSubMenu ("Colour", colourMenu);
         m.addSeparator();
-        m.addItem ("Mute", true, track->isMuted (false), [this] { project().beginUndoStep(); track->setMute (! track->isMuted (false)); refresh(); });
-        m.addItem ("Solo", true, track->isSolo (false), [this] { project().beginUndoStep(); track->setSolo (! track->isSolo (false)); refresh(); });
+        m.addItem ("Mute", true, track->isMuted (false), [this] { track->setMute (! track->isMuted (false)); refresh(); });
+        m.addItem ("Solo", true, track->isSolo (false), [this] { track->setSolo (! track->isSolo (false)); refresh(); });
         m.addSeparator();
         m.addItem ("Delete Channel", [this]
         {

@@ -21,8 +21,9 @@ FL Studio-style workflow and a clean, Apple-like design.
 
 ## Known issues
 
-- Kontakt 7 (VST3, Windows) crashes Tune when its window opens. Tune autosaves first, so
-  choose **Restore** on the next launch to get your work back.
+- A plugin that crashes takes Tune down with it (plugins run inside Tune's process). Tune
+  autosaves right after a plugin is added, so choose **Restore** on the next launch to get
+  your work back. A stack trace is written to `Crash.log` in Tune's settings folder.
 
 ## Download
 

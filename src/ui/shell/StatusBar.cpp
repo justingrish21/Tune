@@ -12,7 +12,7 @@ StatusBar::StatusBar (Session& s, ComputerKeyboard& k) : session (s), keyboard (
 {
     setOpaque (true);
     update();
-    startTimerHz (4);
+    startTimerHz (10);
 }
 
 void StatusBar::flash (const juce::String& message)
@@ -51,8 +51,14 @@ void StatusBar::update()
     if (keyboard.isEnabled())
     {
         auto* channel = p.getSelectedChannel();
-        newKeyboard = channel != nullptr ? "Keyboard plays " + channel->getName() + dot + keyboard.describeRange()
-                                         : juce::String ("Keyboard: add an instrument to play it");
+        const auto heldNotes = keyboard.describeHeldNotes();
+
+        if (channel == nullptr)
+            newKeyboard = "Keyboard: add an instrument to play it";
+        else if (heldNotes.isNotEmpty())
+            newKeyboard = "Playing " + heldNotes + " on " + channel->getName();
+        else
+            newKeyboard = "Keyboard plays " + channel->getName() + dot + keyboard.describeRange();
     }
     else
     {

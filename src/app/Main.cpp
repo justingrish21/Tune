@@ -82,13 +82,13 @@ public:
         const auto fitsOnScreen = [this]
         {
             auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds());
-            return display != nullptr && display->userArea.contains (getScreenBounds());
+            return display != nullptr && display->userBounds.getSmallestIntegerContainer().contains (getScreenBounds());
         };
 
         if (state.isEmpty() || ! restoreWindowStateFromString (state) || ! fitsOnScreen())
         {
             // 1280 x 800, or smaller on small screens, always clear of the taskbar/menu bar.
-            auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea.reduced (24);
+            auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userBounds.getSmallestIntegerContainer().reduced (24);
             centreWithSize (juce::jmin (1280, area.getWidth()), juce::jmin (800, area.getHeight()));
         }
 
