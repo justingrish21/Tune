@@ -27,6 +27,8 @@ AudioSettings::AudioSettings (TuneEngine& e)
     midiNote.setColour (juce::Label::textColourId, colours().textSecondary);
 
     latencyLabel.setFont (fonts::regular (fonts::body));
+    latencyLabel.setJustificationType (juce::Justification::topLeft);
+    latencyLabel.setBorderSize ({});
     latencyLabel.setColour (juce::Label::textColourId, colours().textSecondary);
 
     for (auto* c : { (juce::Component*) &audioHeader, (juce::Component*) &selector, (juce::Component*) &latencyLabel,
@@ -65,24 +67,34 @@ void AudioSettings::timerCallback()
 void AudioSettings::updateLatency()
 {
     auto& dm = engine.get().getDeviceManager().deviceManager;
+    auto* device = dm.getCurrentAudioDevice();
 
-    if (auto* device = dm.getCurrentAudioDevice())
-    {
-        const auto rate = device->getCurrentSampleRate();
-        const auto block = device->getCurrentBufferSizeSamples();
-        const auto outLatency = device->getOutputLatencyInSamples() + block;
-
-        const auto dot = juce::String::fromUTF8 ("  \xc2\xb7  ");
-        latencyLabel.setText (device->getName() + dot
-                                + juce::String (rate / 1000.0, rate == std::floor (rate / 1000.0) * 1000.0 ? 0 : 1) + " kHz" + dot
-                                + juce::String (block) + " samples" + dot + "output latency "
-                                + juce::String (rate > 0 ? 1000.0 * outLatency / rate : 0.0, 1) + " ms",
-                              juce::dontSendNotification);
-    }
-    else
+    if (device == nullptr)
     {
         latencyLabel.setText ("No audio device is open. Choose an output above.", juce::dontSendNotification);
+        return;
     }
+
+    const auto rate = device->getCurrentSampleRate();
+    const auto block = device->getCurrentBufferSizeSamples();
+    const auto toMs = [rate] (int samples) { return rate > 0.0 ? 1000.0 * samples / rate : 0.0; };
+    const auto dot = juce::String::fromUTF8 ("  \xc2\xb7  ");
+
+    // The drivers' own figures: JUCE's device latencies already include the buffer, plus
+    // the hardware, safety-offset and converter latency the driver reports.
+    const auto output = device->getOutputLatencyInSamples();
+    const bool hasInput = device->getActiveInputChannels().countNumberOfSetBits() > 0;
+    const auto input = hasInput ? device->getInputLatencyInSamples() : 0;
+
+    auto latency = "Output latency " + juce::String (toMs (output), 1) + " ms" + dot;
+    latency += hasInput ? "round trip " + juce::String (toMs (input + output), 1) + " ms"
+                        : juce::String ("round trip appears once an audio input is open (with recording)");
+
+    latencyLabel.setText (device->getName() + dot
+                            + juce::String (rate / 1000.0, rate == std::floor (rate / 1000.0) * 1000.0 ? 0 : 1) + " kHz" + dot
+                            + juce::String (block) + " samples (" + juce::String (toMs (block), 2) + " ms)\n"
+                            + latency,
+                          juce::dontSendNotification);
 }
 
 void AudioSettings::rebuildMidiList()
@@ -148,7 +160,7 @@ void AudioSettings::layoutContent()
     audioHeader.setBounds (pad, y, w - 2 * pad, 24);              y += 32;
     const int selectorHeight = 240;
     selector.setBounds (0, y, w - pad, selectorHeight);            y += selectorHeight + metrics::s;
-    latencyLabel.setBounds (pad, y, w - 2 * pad, 20);              y += 20 + metrics::xl;
+    latencyLabel.setBounds (pad, y, w - 2 * pad, 40);              y += 40 + metrics::xl;
 
     midiHeader.setBounds (pad, y, w - 2 * pad, 24);                y += 28;
     midiNote.setBounds (pad, y, w - 2 * pad, 36);                  y += 40;

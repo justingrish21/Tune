@@ -14,9 +14,9 @@ IconButton::IconButton (const juce::String& iconName, const juce::String& toolti
     setMouseClickGrabsKeyboardFocus (false);
 }
 
-void IconButton::setIcon (const juce::String& name)     { icon = name; repaint(); }
-void IconButton::setLabel (const juce::String& text)    { label = text; repaint(); }
-void IconButton::setStyle (Style s)                     { style = s; repaint(); }
+void IconButton::setIcon (const juce::String& name)     { if (name != icon)  { icon = name;  repaint(); } }
+void IconButton::setLabel (const juce::String& newLabel) { if (newLabel != label) { label = newLabel; repaint(); } }
+void IconButton::setStyle (Style s)                     { if (s != style)    { style = s;    repaint(); } }
 
 int IconButton::getIdealWidth (int height) const
 {
@@ -25,8 +25,8 @@ int IconButton::getIdealWidth (int height) const
 
     // Mirrors the layout in paintButton, plus a little slack so the label never gets an ellipsis.
     const auto iconSize = juce::jlimit (12.0f, 20.0f, (float) height * 0.55f);
-    const auto text = juce::GlyphArrangement::getStringWidth (fonts::medium (fonts::body), label);
-    return (int) std::ceil (2.0f * (float) metrics::s + text + 4.0f
+    const auto labelWidth = juce::GlyphArrangement::getStringWidth (fonts::medium (fonts::body), label);
+    return (int) std::ceil (2.0f * (float) metrics::s + labelWidth + 4.0f
                               + (icon.isEmpty() ? 0.0f : iconSize + (float) metrics::s * 0.75f));
 }
 

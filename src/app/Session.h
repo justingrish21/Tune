@@ -25,7 +25,8 @@ public:
     LiveInput& liveInput()              { return live; }
 
     /// Call once the main window is showing: offers to restore unsaved work from a crash,
-    /// or opens fileToOpen (a project double-clicked in Explorer/Finder).
+    /// then opens fileToOpen (a project double-clicked in Explorer/Finder) or, if there is
+    /// none, the most recent project.
     void start (const juce::File& fileToOpen);
 
     void newProject();
@@ -75,6 +76,8 @@ private:
     void setProject (std::unique_ptr<Project>);
     void loadFile (const juce::File&);
     void offerRecovery (const Autosave::Recovery&, const juce::File& fileToOpenOtherwise);
+    juce::File lastProjectToReopen();
+    void openAfterFirstPaint (const juce::File&);
     void addToRecent (const juce::File&);
     void routeLiveInput();
     juce::File defaultFolder() const;

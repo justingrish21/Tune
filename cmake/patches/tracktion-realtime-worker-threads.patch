@@ -1,0 +1,120 @@
+diff --git a/modules/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp b/modules/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp
+index 489942b7960..a8bcfdfa665 100644
+--- a/modules/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp
++++ b/modules/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp
+@@ -23,6 +23,30 @@ namespace
+ {
+     constexpr int timeOutMilliseconds = -1;
+ 
++    // Tune patch (tune/cmake/patches/tracktion-realtime-worker-threads.patch): worker threads
++    // make themselves real-time. Upstream calls tryToUpgradeCurrentThreadToRealtime() from the
++    // thread that creates the workers, which upgrades that thread instead of the workers, and
++    // computes the options from a block size that is still 0 the first time the pool is created.
++    inline int workerBlockSize (const LockFreeMultiThreadedNodePlayer& p)      { return p.getBlockSize() > 0 ? p.getBlockSize() : 512; }
++    inline double workerSampleRate (const LockFreeMultiThreadedNodePlayer& p)  { return p.getSampleRate() > 0.0 ? p.getSampleRate() : 48000.0; }
++
++    inline void makeCurrentThreadRealtimeWorker (const juce::Thread::RealtimeOptions& options)
++    {
++       #if JUCE_MAC
++        if (! tryToUpgradeCurrentThreadToRealtime (options))
++            pthread_set_qos_class_self_np (QOS_CLASS_USER_INTERACTIVE, 0);
++       #else
++        juce::ignoreUnused (options);
++       #endif
++    }
++
++    inline void setWorkerThreadPriority ([[maybe_unused]] std::thread& t)
++    {
++       #if ! JUCE_MAC
++        setThreadPriority (t, 10); // on macOS the worker sets its own time-constraint policy, which SCHED_RR would replace
++       #endif
++    }
++
+     inline void pause()
+     {
+         tracktion::core::pause();
+@@ -50,13 +74,12 @@ struct ThreadPoolCV : public LockFreeMultiThreadedNodePlayer::ThreadPool
+ 
+         const auto rtOpts = juce::Thread::RealtimeOptions()
+                       .withPriority (10)
+-                      .withApproximateAudioProcessingTime (player.getBlockSize(), player.getSampleRate());
++                      .withApproximateAudioProcessingTime (workerBlockSize (player), workerSampleRate (player));
+ 
+         for (size_t i = 0; i < numThreads; ++i)
+         {
+-            threads.emplace_back ([this] { runThread(); });
+-            setThreadPriority (threads.back(), 10);
+-            tryToUpgradeCurrentThreadToRealtime (rtOpts);
++            threads.emplace_back ([this, rtOpts] { makeCurrentThreadRealtimeWorker (rtOpts); runThread(); });
++            setWorkerThreadPriority (threads.back());
+         }
+     }
+ 
+@@ -185,13 +208,12 @@ struct ThreadPoolRT : public LockFreeMultiThreadedNodePlayer::ThreadPool
+ 
+         const auto rtOpts = juce::Thread::RealtimeOptions()
+                       .withPriority (10)
+-                      .withApproximateAudioProcessingTime (player.getBlockSize(), player.getSampleRate());
++                      .withApproximateAudioProcessingTime (workerBlockSize (player), workerSampleRate (player));
+ 
+         for (size_t i = 0; i < numThreads; ++i)
+         {
+-            threads.emplace_back ([this] { runThread(); });
+-            setThreadPriority (threads.back(), 10);
+-            tryToUpgradeCurrentThreadToRealtime (rtOpts);
++            threads.emplace_back ([this, rtOpts] { makeCurrentThreadRealtimeWorker (rtOpts); runThread(); });
++            setWorkerThreadPriority (threads.back());
+         }
+     }
+ 
+@@ -295,13 +317,12 @@ struct ThreadPoolHybrid : public LockFreeMultiThreadedNodePlayer::ThreadPool
+ 
+         const auto rtOpts = juce::Thread::RealtimeOptions()
+                               .withPriority (10)
+-                              .withApproximateAudioProcessingTime (player.getBlockSize(), player.getSampleRate());
++                              .withApproximateAudioProcessingTime (workerBlockSize (player), workerSampleRate (player));
+ 
+         for (size_t i = 0; i < numThreads; ++i)
+         {
+-            threads.emplace_back ([this] { runThread(); });
+-            setThreadPriority (threads.back(), 10);
+-            tryToUpgradeCurrentThreadToRealtime (rtOpts);
++            threads.emplace_back ([this, rtOpts] { makeCurrentThreadRealtimeWorker (rtOpts); runThread(); });
++            setWorkerThreadPriority (threads.back());
+         }
+     }
+ 
+@@ -451,13 +472,12 @@ struct ThreadPoolSem : public LockFreeMultiThreadedNodePlayer::ThreadPool
+ 
+         const auto rtOpts = juce::Thread::RealtimeOptions()
+                       .withPriority (10)
+-                      .withApproximateAudioProcessingTime (player.getBlockSize(), player.getSampleRate());
++                      .withApproximateAudioProcessingTime (workerBlockSize (player), workerSampleRate (player));
+ 
+         for (size_t i = 0; i < numThreads; ++i)
+         {
+-            threads.emplace_back ([this] { runThread(); });
+-            setThreadPriority (threads.back(), 10);
+-            tryToUpgradeCurrentThreadToRealtime (rtOpts);
++            threads.emplace_back ([this, rtOpts] { makeCurrentThreadRealtimeWorker (rtOpts); runThread(); });
++            setWorkerThreadPriority (threads.back());
+         }
+     }
+ 
+@@ -558,13 +578,12 @@ struct ThreadPoolSemHybrid : public LockFreeMultiThreadedNodePlayer::ThreadPool
+ 
+         const auto rtOpts = juce::Thread::RealtimeOptions()
+                       .withPriority (10)
+-                      .withApproximateAudioProcessingTime (player.getBlockSize(), player.getSampleRate());
++                      .withApproximateAudioProcessingTime (workerBlockSize (player), workerSampleRate (player));
+ 
+         for (size_t i = 0; i < numThreads; ++i)
+         {
+-            threads.emplace_back ([this] { runThread(); });
+-            setThreadPriority (threads.back(), 10);
+-            tryToUpgradeCurrentThreadToRealtime (rtOpts);
++            threads.emplace_back ([this, rtOpts] { makeCurrentThreadRealtimeWorker (rtOpts); runThread(); });
++            setWorkerThreadPriority (threads.back());
+         }
+     }
+ 

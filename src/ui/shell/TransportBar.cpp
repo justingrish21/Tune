@@ -79,7 +79,7 @@ TransportBar::TransportBar (Session& s, juce::ApplicationCommandManager& cm)
 
     session.addListener (this);
     attach();
-    startTimerHz (30);
+    startTimerHz (5); // the position follows the display refresh (vblank); the rest changes rarely
 }
 
 TransportBar::~TransportBar()
@@ -187,22 +187,17 @@ void TransportBar::updatePosition()
 
 void TransportBar::timerCallback()
 {
-    updatePosition();
+    // Undo state, play state set from elsewhere and the CPU load aren't announced, so they
+    // are polled a few times a second.
+    refreshButtons();
+    refreshFields();
 
-    // Everything else changes rarely or isn't announced (undo state, play state set
-    // from elsewhere), so it is polled a few times a second.
-    if (++cpuTick % 6 == 0)
+    const auto newCpu = session.engine().getCpuUsage();
+
+    if (std::abs (newCpu - cpu) > 0.004f)
     {
-        refreshButtons();
-        refreshFields();
-
-        const auto newCpu = session.engine().getCpuUsage();
-
-        if (std::abs (newCpu - cpu) > 0.004f)
-        {
-            cpu = newCpu;
-            repaint (cpuArea);
-        }
+        cpu = newCpu;
+        repaint (cpuArea);
     }
 }
 

@@ -50,7 +50,6 @@ private:
 
     juce::String positionText, timeText;
     float cpu = 0.0f;
-    int cpuTick = 0;
     juce::Rectangle<int> positionArea, cpuArea, bpmCaption, sigCaption, loopCaption, sigSlash;
 
     void attach();
@@ -64,6 +63,9 @@ private:
     void sessionProjectChanged() override;
     void projectTransportSettingsChanged() override     { refreshFields(); refreshButtons(); }
     void timerCallback() override;
+
+    // The playhead updates once per display refresh, in the same frame as the level meters.
+    juce::VBlankAttachment vblank { this, [this] { updatePosition(); } };
 };
 
 } // namespace tune::ui

@@ -12,7 +12,7 @@ class PluginCatalog;
     Message-thread object. Nothing here runs on the audio thread: Tracktion owns the
     audio graph and Tune only talks to it through Tracktion's thread-safe APIs.
 */
-class TuneEngine
+class TuneEngine  : private juce::ChangeListener
 {
 public:
     struct Options
@@ -31,7 +31,7 @@ public:
     };
 
     explicit TuneEngine (Options);
-    ~TuneEngine();
+    ~TuneEngine() override;
 
     te::Engine& get() noexcept                  { return *engine; }
     PluginCatalog& getPluginCatalog() noexcept  { return *pluginCatalog; }
@@ -50,6 +50,10 @@ public:
 
     static constexpr const char* computerKeyboardDeviceName = "Tune Computer Keyboard";
 
+    /// Audio settings a first launch asks for (the device picks the nearest it supports).
+    static constexpr double defaultSampleRate = 48000.0;
+    static constexpr int defaultBufferSize = 128;
+
 private:
     juce::File settingsFolder;
     struct Behaviour;
@@ -58,6 +62,10 @@ private:
     std::unique_ptr<PluginCatalog> pluginCatalog;
 
     void setUpMidiDevices();
+    void applyFirstRunAudioDefaults();
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+
+    juce::AudioWorkgroup currentWorkgroup;
 
     JUCE_DECLARE_NON_COPYABLE (TuneEngine)
 };

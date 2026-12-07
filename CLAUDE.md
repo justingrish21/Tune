@@ -17,6 +17,10 @@ Apple-like look. C++20, JUCE + Tracktion Engine, CMake.
   Components never hard-code colours or sizes: they read `ui::colours()` and `ui::metrics`.
 - **Engine tests** live in `tests/` and run in CI on both platforms. New engine behaviour
   gets a test.
+- **Performance is a feature.** Animated UI (meters, playhead) updates from a
+  `juce::VBlankAttachment`, only repaints when its value changed, and repaints only its own
+  area. Setters that repaint check for a change first. Slow-changing state is polled at
+  4-5 Hz. Nothing heavy on the message thread while playing (autosave writes on a thread).
 - Non-ASCII text in code uses `juce::String::fromUTF8` (a plain `const char*` with UTF-8
   bytes trips a JUCE assertion).
 
@@ -56,11 +60,19 @@ The app is `build/windows/src/Tune_artefacts/Debug/Tune.exe`.
 
 ### Mac build
 
-Universal binary (arm64 + x86_64), ad-hoc signed, built only in GitHub Actions.
-`TUNE_MACOS_DEPLOYMENT_TARGET` is `PLACEHOLDER` until the MacBook's macOS version is
-known; configuring on macOS fails until it is set (top-level CMakeLists.txt, the `macos`
-preset and `.github/workflows/ci.yml`). The macOS CI job is switched off (`if: false`)
-until then.
+Target Mac: 16-inch MacBook Pro 2019 (Intel Core i7-9750H, 6 cores), macOS 26 Tahoe.
+Built only in GitHub Actions on the native Intel runner `macos-26-intel`: Intel (x86_64)
+only, deployment target macOS 26.0 (`TUNE_MACOS_DEPLOYMENT_TARGET` in the top-level
+CMakeLists.txt, the `macos` preset and `ci.yml`), ad-hoc signed, uploaded as the
+`Tune-macos-intel` artifact.
+
+Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
+-mtune=skylake` (AVX2 + FMA; every Intel Mac that runs macOS 26 has AVX2).
+
+### Patched Tracktion
+
+`cmake/patches/tracktion-*.patch` are applied to the submodule at configure time (see
+`cmake/patches/README.md`). Re-check them whenever the submodule moves.
 
 ## Tracktion notes (learned the hard way)
 
@@ -91,6 +103,25 @@ until then.
   `MonitorMode::on` (`automatic` only plays while armed). Tracktion recreates MIDI devices
   on every rescan and a recreated virtual device can come back as `automatic`, so
   `LiveInput::routeTo` re-applies `on` each time and then calls `edit.restartPlayback()`.
+- `MidiInputDeviceNode` throws away live MIDI that arrives while the graph isn't processing
+  (a gap longer than about 2 blocks + 100 ms, or while a rebuilt graph takes over). A lost
+  note-off hangs a note, so `LiveInput` repeats each note-off 250 ms and 1 s later; pressing
+  the key again cancels the repeats.
+- Audio threads: the device's own callback thread is real-time already. Tracktion's worker
+  threads (they run plugins in parallel) join the device's audio workgroup
+  (`EditPlaybackContext::enableAudioWorkgroup`, set in `TuneEngine`) and are real-time via
+  the patch above; one worker per physical core (`getNumberOfCPUsToUseForAudio`). A device
+  change keeps old playback contexts, so `TuneEngine` rebuilds them when the workgroup
+  changes. JUCE doesn't pass the workgroup to hosted plugins (VST3 has no API for it; JUCE's
+  AU hosting doesn't implement it), so a plugin's *own* extra threads are outside it.
+- First launch asks for 48 kHz / 128 samples (`tune.audioDefaultsApplied`); the device picks
+  the nearest it supports. JUCE's device latency figures already include the buffer.
+- Launch reopens the most recent project after the window has painted. If that crashes
+  Tune, `tune.reopeningProject` is still set next time and the reopen is skipped.
+- Performance test: `tune_tests "[perf]"` renders 8 FourOsc synths + 32 built-in effects in
+  128-sample blocks and reports time per block against the real-time budget; CI runs it on
+  the Release builds and posts the figure on the run's summary page. Hidden from the default
+  run (Debug numbers mean nothing).
 - Real-plugin render test: `tune_tests "[external]"` loads Surge XT (or the VST3 in
   `TUNE_TEST_INSTRUMENT`), plays a note offline and checks the output isn't silent. Hidden
   from the default run and CI, which have no plugins installed.
@@ -127,7 +158,8 @@ Typing keyboard: bottom row `Z S X D C V G B H N J M , L . ; /`, top row
 
 All in Tracktion's settings file, prefixed `tune.`: `appearance`, `accent`, `showBrowser`,
 `showInspector`, `windowState`, `window.*`, `recentFiles`, `lastProjectFolder`,
-`typingKeyboard`, `typingKeyboardOctave`, `firstScanDone`, plus PluginCatalog's favourites,
+`typingKeyboard`, `typingKeyboardOctave`, `firstScanDone`, `midiInputsInitialised`,
+`audioDefaultsApplied`, `reopeningProject`, plus PluginCatalog's favourites,
 disabled plugins and custom folders.
 
 ## Phases

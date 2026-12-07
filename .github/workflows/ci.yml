@@ -18,9 +18,8 @@ permissions:
   contents: read
 
 env:
-  # Oldest macOS Tune must run on. PLACEHOLDER until the MacBook's version is known;
-  # the macOS job stays switched off until this is set (see CLAUDE.md, "Mac build").
-  MACOS_DEPLOYMENT_TARGET: PLACEHOLDER
+  # Oldest macOS Tune runs on: the target MacBook is on macOS 26 Tahoe (Intel).
+  MACOS_DEPLOYMENT_TARGET: "26.0"
   SCCACHE_GHA_ENABLED: "true"
 
 jobs:
@@ -55,6 +54,9 @@ jobs:
       - name: Test
         run: ctest --test-dir build/ci --output-on-failure
 
+      - name: Performance
+        run: build/ci/tests/tune_tests.exe "[perf]" --reporter console
+
       - name: Package
         if: github.event_name != 'pull_request'
         shell: pwsh
@@ -71,15 +73,21 @@ jobs:
           path: Tune-windows-x64.zip
 
   macos:
-    name: macOS (universal)
-    # Switched off until MACOS_DEPLOYMENT_TARGET above is set to a real version.
-    if: false
-    runs-on: macos-14
+    name: macOS (Intel)
+    # Native Intel runner on macOS 26, matching the target Mac (x86_64, macOS 26 Tahoe).
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
 
       - name: Fetch submodules
         run: git -c url."https://github.com/".insteadOf="git@github.com:" submodule update --init --recursive --depth 1
+
+      - name: Show build machine
+        run: |
+          sw_vers
+          xcodebuild -version
+          sysctl -n machdep.cpu.brand_string
+          sysctl -n machdep.cpu.leaf7_features | tr ' ' '\n' | grep -x AVX2 || { echo "This runner has no AVX2"; exit 1; }
 
       - name: Install Ninja
         run: brew install ninja
@@ -87,14 +95,14 @@ jobs:
       - name: Set up ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: macos-universal
+          key: macos-intel
           max-size: 2G
 
       - name: Configure
         run: >
           cmake -S . -B build/ci -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DCMAKE_OSX_ARCHITECTURES=x86_64
           -DTUNE_MACOS_DEPLOYMENT_TARGET=${{ env.MACOS_DEPLOYMENT_TARGET }}
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
@@ -105,11 +113,15 @@ jobs:
       - name: Test
         run: ctest --test-dir build/ci --output-on-failure
 
-      - name: Check universal binary and sign ad hoc
+      - name: Performance
+        run: build/ci/tests/tune_tests "[perf]" --reporter console
+
+      - name: Check binary and sign ad hoc
         run: |
           app=build/ci/src/Tune_artefacts/Release/Tune.app
           lipo -info "$app/Contents/MacOS/Tune"
-          lipo "$app/Contents/MacOS/Tune" -verify_arch arm64 x86_64
+          lipo "$app/Contents/MacOS/Tune" -verify_arch x86_64
+          vtool -show-build "$app/Contents/MacOS/Tune" | grep -E "minos|sdk"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
 
@@ -119,22 +131,22 @@ jobs:
           mkdir -p dist
           cp -R build/ci/src/Tune_artefacts/Release/Tune.app dist/
           cp LICENSE THIRD_PARTY_NOTICES.md README.md dist/
-          ditto -c -k --keepParent dist Tune-macos-universal.zip
+          ditto -c -k --keepParent dist Tune-macos-intel.zip
 
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
-          name: Tune-macos-universal
-          path: Tune-macos-universal.zip
+          name: Tune-macos-intel
+          path: Tune-macos-intel.zip
 
   release:
     name: Publish release
     needs: [windows, macos]
-    # Runs for v* tags. The macOS job may be skipped (switched off) but must not have failed.
+    # Runs for v* tags, once both platforms have built and passed their tests.
     if: >
       !cancelled() && startsWith(github.ref, 'refs/tags/v')
       && needs.windows.result == 'success'
-      && needs.macos.result != 'failure'
+      && needs.macos.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write

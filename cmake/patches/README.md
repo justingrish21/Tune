@@ -1,0 +1,14 @@
+# Patches to the pinned Tracktion Engine checkout
+
+The top-level `CMakeLists.txt` applies every `tracktion-*.patch` here to
+`external/tracktion_engine` at configure time, once (it skips a patch that is already
+applied). `.gitmodules` sets `ignore = dirty`, so the patched submodule doesn't show up in
+`git status`.
+
+If the submodule is moved to a newer Tracktion commit and a patch no longer applies,
+configuring stops with an error: check whether upstream has fixed the problem, then delete
+or regenerate the patch (`git -C external/tracktion_engine diff > cmake/patches/<name>.patch`).
+
+| Patch | Why |
+|---|---|
+| `tracktion-realtime-worker-threads.patch` | Tracktion's audio worker threads (they run plugins in parallel) are meant to get real-time priority, but upstream upgrades the thread that *creates* them instead (on macOS that is often the message thread), with processing-time options computed from a block size of 0. With the patch each worker makes itself a macOS time-constraint thread before joining the audio device's workgroup, and on Windows keeps Tracktion's time-critical priority. |

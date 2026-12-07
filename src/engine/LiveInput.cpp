@@ -63,6 +63,7 @@ void LiveInput::noteOn (int note, float velocity)
         return;
 
     notesDown[(size_t) note] = true;
+    cancelRepeats (note); // a late repeat of the previous note-off must not cut this note
     send (juce::MidiMessage::noteOn (1, note, juce::jlimit (0.01f, 1.0f, velocity)));
 }
 
@@ -73,6 +74,18 @@ void LiveInput::noteOff (int note)
 
     notesDown[(size_t) note] = false;
     send (juce::MidiMessage::noteOff (1, note));
+
+    // Tracktion's MIDI input node discards messages that arrive while the audio graph isn't
+    // processing for a while (a graph rebuild, a stalled audio thread). A lost note-on is a
+    // missed note; a lost note-off hangs forever. So each note-off is repeated a little later;
+    // a duplicate note-off does nothing to an instrument.
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+
+    for (auto delayMs : repeatDelaysMs)
+        repeats.push_back ({ note, now + delayMs });
+
+    if (! isTimerRunning())
+        startTimerHz (20);
 }
 
 void LiveInput::allNotesOff()
@@ -80,6 +93,39 @@ void LiveInput::allNotesOff()
     for (int n = 0; n < 128; ++n)
         if (notesDown[(size_t) n])
             noteOff (n);
+}
+
+bool LiveInput::isNoteOffRepeatPending (int note) const
+{
+    return std::any_of (repeats.begin(), repeats.end(), [note] (const Repeat& r) { return r.note == note; });
+}
+
+void LiveInput::cancelRepeats (int note)
+{
+    std::erase_if (repeats, [note] (const Repeat& r) { return r.note == note; });
+}
+
+void LiveInput::timerCallback()
+{
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+
+    for (auto it = repeats.begin(); it != repeats.end();)
+    {
+        if (it->dueMs <= now)
+        {
+            if (! notesDown[(size_t) it->note])
+                send (juce::MidiMessage::noteOff (1, it->note));
+
+            it = repeats.erase (it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+
+    if (repeats.empty())
+        stopTimer();
 }
 
 } // namespace tune

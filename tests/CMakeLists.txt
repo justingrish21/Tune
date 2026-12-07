@@ -6,7 +6,9 @@ add_executable(tune_tests
     ProjectTests.cpp
     AutosaveTests.cpp
     ChannelTests.cpp
-    ExternalPluginTests.cpp)
+    ExternalPluginTests.cpp
+    LiveInputTests.cpp
+    PerformanceTests.cpp)
 
 target_link_libraries(tune_tests PRIVATE tune_core tune_warnings Catch2::Catch2)
 set_target_properties(tune_tests PROPERTIES FOLDER "Tune")

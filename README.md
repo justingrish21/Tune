@@ -28,10 +28,12 @@ FL Studio-style workflow and a clean, Apple-like design.
 ## Download
 
 - **Windows:** build from source (below) for now.
-- **macOS:** a universal (Apple silicon + Intel) build comes from GitHub Actions once the
-  Mac build is switched on. It is ad-hoc signed, not notarised: the first time, right-click
-  Tune.app, choose **Open**, then **Open** again. If macOS says the app is damaged, run
-  `xattr -dr com.apple.quarantine /Applications/Tune.app`.
+- **macOS (Intel, macOS 26 or later):** every push to `main` builds `Tune-macos-intel` in
+  GitHub Actions (open the latest green CI run, then **Artifacts**). It is ad-hoc signed,
+  not notarised, so macOS blocks it the first time: unzip it, move Tune.app to
+  Applications, then either run `xattr -dr com.apple.quarantine /Applications/Tune.app`
+  in Terminal, or open it once, click **Done**, and choose **Open Anyway** in
+  System Settings > Privacy & Security.
 
 ## Building on Windows
 

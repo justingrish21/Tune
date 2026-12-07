@@ -6,11 +6,11 @@ namespace tune::ui
 {
 /**
     Stereo peak meter fed by a Tracktion LevelMeasurer. The audio thread writes levels into
-    the measurer's client; this component polls it on a timer, so nothing here touches
-    the audio thread. Instant attack, 24 dB/s release, 1.5 s peak hold.
+    the measurer's client; this component polls it once per display refresh (only while it is
+    on screen), so nothing here touches the audio thread. Instant attack, 24 dB/s release,
+    1.5 s peak hold.
 */
-class LevelMeter  : public juce::Component,
-                    private juce::Timer
+class LevelMeter  : public juce::Component
 {
 public:
     explicit LevelMeter (bool vertical = false);
@@ -31,7 +31,10 @@ private:
     std::array<double, 2> peakTime {};
     double lastTick = 0.0;
 
-    void timerCallback() override;
+    void tick();
+
+    // Every meter and the playhead update in the same display frame, so their repaints coalesce.
+    juce::VBlankAttachment vblank { this, [this] { tick(); } };
     void drawBar (juce::Graphics&, juce::Rectangle<float>, float db, float peak);
 };
 

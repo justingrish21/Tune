@@ -22,8 +22,6 @@ void LevelMeter::setSource (te::LevelMeasurer* m, te::Plugin::Ptr keepAlive)
     if (m == measurer)
         return;
 
-    stopTimer();
-
     if (measurer != nullptr)
         measurer->removeClient (client);
 
@@ -36,14 +34,16 @@ void LevelMeter::setSource (te::LevelMeasurer* m, te::Plugin::Ptr keepAlive)
         client.reset();
         measurer->addClient (client);
         lastTick = juce::Time::getMillisecondCounterHiRes();
-        startTimerHz (30);
     }
 
     repaint();
 }
 
-void LevelMeter::timerCallback()
+void LevelMeter::tick()
 {
+    if (measurer == nullptr)
+        return;
+
     const auto now = juce::Time::getMillisecondCounterHiRes();
     const auto elapsed = (float) ((now - lastTick) * 0.001);
     lastTick = now;

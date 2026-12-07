@@ -35,6 +35,10 @@ struct TuneEngine::Behaviour  : public te::EngineBehaviour
     // asks for microphone access just because Tune launched.
     bool shouldOpenAudioInputByDefault() override       { return false; }
 
+    // One audio worker per physical core. Hyper-threads share a core's execution units, and
+    // workers spinning on both halves of a core slow each other down at small buffer sizes.
+    int getNumberOfCPUsToUseForAudio() override         { return juce::jmax (1, juce::SystemStats::getNumPhysicalCpus()); }
+
     bool isPluginDisabled (const juce::String& pluginID) override
     {
         auto* c = catalog.load();
@@ -67,6 +71,11 @@ TuneEngine::TuneEngine (Options options)
     settingsFolder = options.settingsFolder != juce::File() ? options.settingsFolder : defaultSettingsFolder();
     settingsFolder.createDirectory();
 
+    // Tracktion's audio worker threads join the audio device's workgroup (macOS 11+), so the
+    // OS schedules them together with the device's own real-time thread. Must be set before
+    // any playback context exists. No effect on Windows.
+    te::EditPlaybackContext::enableAudioWorkgroup (true);
+
     auto b = std::make_unique<Behaviour> (options.initialiseDevices, options.scanPluginsOutOfProcess);
     behaviour = b.get();
 
@@ -79,11 +88,53 @@ TuneEngine::TuneEngine (Options options)
     behaviour->catalog = pluginCatalog.get();
 
     if (options.initialiseDevices)
+    {
+        applyFirstRunAudioDefaults();
         setUpMidiDevices();
+
+        auto& dm = engine->getDeviceManager().deviceManager;
+        currentWorkgroup = dm.getDeviceAudioWorkgroup();
+        dm.addChangeListener (this);
+    }
+}
+
+void TuneEngine::applyFirstRunAudioDefaults()
+{
+    auto& settings = getSettings();
+
+    if (settings.getBoolValue ("tune.audioDefaultsApplied", false))
+        return;
+
+    settings.setValue ("tune.audioDefaultsApplied", true);
+
+    auto& dm = engine->getDeviceManager().deviceManager;
+    auto setup = dm.getAudioDeviceSetup();
+    setup.sampleRate = defaultSampleRate;
+    setup.bufferSize = defaultBufferSize;
+
+    // The device picks the nearest it supports (Windows shared-mode WASAPI fixes its own size).
+    [[maybe_unused]] auto error = dm.setAudioDeviceSetup (setup, true);
+}
+
+void TuneEngine::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    // Tracktion hands the device's workgroup to its worker threads only when a playback
+    // context is created, and a device change keeps the old contexts. When the workgroup
+    // changes (another device), rebuild the contexts so the workers join the new one.
+    auto workgroup = engine->getDeviceManager().deviceManager.getDeviceAudioWorkgroup();
+
+    if (workgroup == currentWorkgroup)
+        return;
+
+    currentWorkgroup = workgroup;
+    te::TransportControl::restartAllTransports (*engine, true); // contexts are reallocated as the handles go
 }
 
 TuneEngine::~TuneEngine()
 {
+    if (engine != nullptr)
+        engine->getDeviceManager().deviceManager.removeChangeListener (this);
+
     behaviour->catalog = nullptr;
     pluginCatalog.reset();
     engine.reset();
