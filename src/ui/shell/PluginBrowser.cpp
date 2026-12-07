@@ -5,7 +5,6 @@
 
 namespace tune::ui
 {
-static constexpr int headerRowHeight = 28;
 static constexpr int itemRowHeight = 40;
 
 juce::PopupMenu makePluginMenu (PluginCatalog& catalog, bool instruments,

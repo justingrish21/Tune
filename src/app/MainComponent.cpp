@@ -12,7 +12,7 @@ namespace
 {
     constexpr int recentFilesBaseID = 8000;
     constexpr int accentBaseID = 9000;
-    constexpr int menuBarHeight = 26;
+    [[maybe_unused]] constexpr int menuBarHeight = 26; // Windows only: the Mac uses the system menu bar
 
     const juce::String emDash = juce::String::fromUTF8 (" \xe2\x80\x94 ");
 }
