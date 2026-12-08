@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "PluginWindowKeys.h"
 #include "CrashReporter.h"
+#include "CommandIDs.h"
 #include "engine/PluginScanner.h"
 #include "ui/design/Theme.h"
 #include "ui/design/TuneLookAndFeel.h"
