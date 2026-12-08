@@ -64,7 +64,7 @@ TransportBar::TransportBar (Session& s, juce::ApplicationCommandManager& cm)
     loopBarsField.setRange (1, 256, 1, 1);
     loopBarsField.format = [] (double v) { return juce::String ((int) v) + ((int) v == 1 ? " bar" : " bars"); };
     loopBarsField.setTextWidthHint ("000 bars");
-    loopBarsField.setTooltip ("Loop length, from the start of the project");
+    loopBarsField.setTooltip ("Pattern length: the steps in the channel rack, and the loop");
     loopBarsField.getValue = [this] { return (double) session.project().getLoopBars(); };
     loopBarsField.setValue = [this] (double v) { session.project().setLoopBars ((int) v); };
     loopBarsField.onEditStart = [this] { session.project().beginUndoStep(); };

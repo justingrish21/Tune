@@ -9,6 +9,7 @@ add_executable(tune_tests
     ExternalPluginTests.cpp
     LiveInputTests.cpp
     ComputerKeyboardTests.cpp
+    PatternTests.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ComputerKeyboard.cpp
     PerformanceTests.cpp)
 

@@ -123,10 +123,12 @@ TEST_CASE ("Transport toggles and stop returns to the start", "[project][transpo
 {
     auto p = Project::createNew (test::engine());
 
+    CHECK (p->isLoopEnabled()); // new projects loop their pattern
+    CHECK_FALSE (p->hasUnsavedChanges());
     p->setMetronomeEnabled (true);
     CHECK (p->isMetronomeEnabled());
-    p->setLoopEnabled (true);
-    CHECK (p->isLoopEnabled());
+    p->setLoopEnabled (false);
+    CHECK_FALSE (p->isLoopEnabled());
 
     p->getEdit().getTransport().setPosition (te::TimePosition::fromSeconds (3.0));
     p->stop();

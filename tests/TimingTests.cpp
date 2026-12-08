@@ -9,7 +9,7 @@ static double loopEndSeconds (Project& p)
     return p.getEdit().getTransport().getLoopRange().getEnd().inSeconds();
 }
 
-TEST_CASE ("New projects start at 120 BPM in 4/4 with a 4 bar loop", "[timing]")
+TEST_CASE ("New projects start at 120 BPM in 4/4 with a one-bar pattern loop", "[timing]")
 {
     auto p = Project::createNew (test::engine());
 
@@ -17,7 +17,8 @@ TEST_CASE ("New projects start at 120 BPM in 4/4 with a 4 bar loop", "[timing]")
     CHECK (p->getTimeSigNumerator() == 4);
     CHECK (p->getTimeSigDenominator() == 4);
     CHECK (p->getLoopBars() == Project::defaultLoopBars);
-    CHECK_THAT (loopEndSeconds (*p), WithinAbs (8.0, 1.0e-6));
+    CHECK (Project::defaultLoopBars == 1);
+    CHECK_THAT (loopEndSeconds (*p), WithinAbs (2.0, 1.0e-6));
 }
 
 TEST_CASE ("Loop length follows tempo and time signature", "[timing]")

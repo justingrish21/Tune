@@ -36,7 +36,7 @@ src/app/                Main, Session (open/save/recovery), MainComponent (comma
                         PluginWindowKeys
 src/ui/design/          Theme (palette, metrics), Fonts, Icons, TuneLookAndFeel
 src/ui/controls/        IconButton, ValueField, Knob, Fader, LevelMeter, ReadoutBubble, SearchField
-src/ui/shell/           TransportBar, StatusBar, ChannelList, Inspector, PluginBrowser
+src/ui/shell/           TransportBar, StatusBar, ChannelList (the channel rack), Inspector, PluginBrowser
 src/ui/panels/          AudioSettings, PluginManager, PluginWindow (TuneUIBehaviour), PanelWindow
 tests/                  Catch2 engine tests (link tune_core)
 ```
@@ -107,12 +107,27 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 - Typing keyboard in plugin windows (FL-style): a plugin editor is a native view, so its keys
   never reach JUCE. `PluginWindowKeys` (`_mac.mm`: local NSEvent monitor; `_windows.cpp`:
   WH_GETMESSAGE hook) takes the piano keys typed into plugin windows before the plugin sees
-  them, unless Cmd/Ctrl/Alt is held or a native text field has focus. On Windows a JUCE-based plugin
-  installs its own key hook when its editor opens, and hooks run newest first, so Tune
-  re-installs its hook each time a plugin window is activated (`PluginWindowKeys::moveToFront`). Text boxes a plugin draws
-  itself can't be told apart, so with the typing keyboard on (Ctrl+T) their piano letters play
-  notes, as in FL. Other keys the plugin passes on reach `PluginWindow::keyPressed`, which runs
-  Tune's shortcut on the main window, so Space and friends work from a plugin window too.
+  them, unless Cmd/Ctrl/Alt is held or a native text field has focus. On Windows a
+  JUCE-based plugin installs its own key hook when its editor opens, and hooks run newest
+  first, so Tune re-installs its hook each time a plugin window is activated
+  (`PluginWindowKeys::moveToFront`). Text boxes a plugin draws itself can't be told apart,
+  so with the typing keyboard on (Ctrl+T) their piano letters play notes, as in FL. Other
+  keys the plugin passes on reach `PluginWindow::keyPressed`, which runs Tune's shortcut on
+  the main window, so Space and friends work from a plugin window too.
+- Pattern (phase 3, one per project for now): each channel's notes are one `MidiClip` on its
+  track, marked `tunePattern`, made on the first step, starting at 0 and exactly as long as
+  the loop, which *is* the pattern length (`tune.loopBars`, default 1 bar; new projects
+  loop, like FL's pattern mode). The clip's length is derived state: `syncPatternClips`
+  writes it without the undo manager whenever tempo, time signature or loop length change,
+  because it also has to run during undo/redo, when the UndoManager refuses new actions.
+  Steps are sixteenths (`getStepsPerBar` = numerator × 16 / denominator); a step is "on"
+  when a note starts exactly on it. Note edits notify `projectNotesChanged`, not
+  `projectStructureChanged`, so the rack doesn't rebuild on every click.
+- Loop length and the loop toggle are not undoable (transport settings); tempo and time
+  signature are.
+- When testing with computer use on the dev PC, part of the screen can be covered by an
+  invisible window of the Claude app (screenshots hide it, clicks land on it). If clicks in
+  one area do nothing, check `WindowFromPoint` before suspecting Tune.
 - `MidiInputDeviceNode` throws away live MIDI that arrives while the graph isn't processing
   (a gap longer than about 2 blocks + 100 ms, or while a rebuilt graph takes over). A lost
   note-off hangs a note, so `LiveInput` repeats each note-off 250 ms and 1 s later; pressing
@@ -176,7 +191,7 @@ disabled plugins and custom folders.
 
 1. Shell: transport, status bar, audio settings, theme toggle. **(done)**
 2. Plugins and a simple channel list: hosting, scanning, browser, inspector, typing keyboard. **(done)**
-3. Channel rack, step sequencer, piano roll (the channel list grows into the rack).
+3. Channel rack, step sequencer, piano roll. **(in progress: rack and step sequencer done; piano roll and multiple patterns next)**
 4. Playlist / arrangement, detachable editors, WAV export.
 5. Mixer and effects, freeze/bounce.
 6. Audio recording, sampler, file browser (the Record button arrives here).

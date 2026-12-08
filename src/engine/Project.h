@@ -23,7 +23,7 @@ class Project  : private juce::ValueTree::Listener,
 public:
     static constexpr const char* fileExtension = ".tune";
     static constexpr int maxEffectSlots = 10;
-    static constexpr int defaultLoopBars = 4;
+    static constexpr int defaultLoopBars = 1;  // the pattern length; FL starts at one bar
 
     /// A new, empty, untitled project.
     static std::unique_ptr<Project> createNew (TuneEngine&);
@@ -124,6 +124,31 @@ public:
     te::AudioTrack* getSelectedChannel() const;
     void setSelectedChannel (te::AudioTrack*);
 
+    //==============================================================================
+    /// The pattern (phase 3: one per project). Each channel's notes live in one MIDI clip on
+    /// its track, made on first use, starting at the project start and exactly as long as the
+    /// loop (getLoopBars()), which is the pattern length. The step sequencer edits that clip in
+    /// sixteenth-note steps; the piano roll edits the same clip freely.
+    static constexpr int defaultStepNote = 60;   // C5 in FL naming
+    static constexpr int defaultStepVelocity = 100;
+
+    /// Sixteenth notes per bar for the current time signature (16 in 4/4, 12 in 6/8, 12 in 3/4).
+    int getStepsPerBar() const;
+    /// Sixteenth notes per beat (4 in 4/4, 2 in 6/8).
+    int getStepsPerBeat() const;
+    int getPatternSteps() const                 { return getStepsPerBar() * getLoopBars(); }
+    te::BeatDuration getStepLength() const;
+
+    /// The channel's pattern clip, or null if it has none yet.
+    te::MidiClip* getPatternClip (te::AudioTrack&) const;
+    /// A step is on when a note starts exactly on it.
+    bool isStepOn (te::AudioTrack&, int step) const;
+    /// Turns a step on (adds a step-long note at defaultStepNote) or off (removes the notes
+    /// starting on it). Undoable; begin an undo step first.
+    void setStep (te::AudioTrack&, int step, bool on);
+    /// The step under the play position, or -1 when stopped.
+    int getPlayingStep() const;
+
     /// Peak level meter on the master output.
     te::LevelMeasurer* getMasterMeter() const;
 
@@ -137,6 +162,8 @@ public:
         virtual void projectTransportSettingsChanged() {}
         /// The selected channel changed.
         virtual void projectSelectionChanged() {}
+        /// Notes in a pattern were added, removed or changed.
+        virtual void projectNotesChanged() {}
     };
 
     void addListener (Listener* l)      { listeners.add (l); }
@@ -155,12 +182,14 @@ private:
     juce::uint64 changeCounter = 0, savedChangeCounter = 0;
     bool ignoreTreeChanges = false;
     bool forceUnsaved = false;
-    bool structureDirty = false, transportDirty = false, selectionDirty = false;
+    bool structureDirty = false, transportDirty = false, selectionDirty = false, notesDirty = false;
     juce::ListenerList<Listener> listeners;
 
     void initialiseTuneState();
     void ensureMasterMeter();
     void updateLoopRange();
+    void syncPatternClips();
+    te::MidiClip* getOrCreatePatternClip (te::AudioTrack&);
     void flushPluginState();
     bool shouldIgnore (const juce::ValueTree&) const;
     bool writeTo (const juce::File&);

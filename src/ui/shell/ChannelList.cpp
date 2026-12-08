@@ -8,13 +8,161 @@
 namespace tune::ui
 {
 static constexpr int rowHeight = 56;
+static constexpr int nameWidth = 150;
+static constexpr int minStepWidth = 14, maxStepWidth = 30;
+/// Row width taken by everything left of the steps, plus margins.
+static constexpr int fixedRowWidth = 8 + 4 + 8 + 28 + 28 + 8 + 30 + 4 + 30 + 12 + nameWidth + 8 + 6 + 8 + 28 + 12 + 16;
 static constexpr int headerHeight = 48;
+
+//==============================================================================
+/**
+    A channel's steps in the rack: one cell per sixteenth note of the pattern, grouped by
+    beat. Click toggles a step; drag paints the same state across; right-click/drag erases.
+    A whole click or drag undoes in one go.
+*/
+class ChannelList::StepStrip  : public juce::Component
+{
+public:
+    StepStrip (Session& s, te::AudioTrack& t) : session (s), track (&t)
+    {
+        setRepaintsOnMouseActivity (false);
+        refresh();
+    }
+
+    /// Re-reads the steps from the project (after note, length or time signature changes).
+    void refresh()
+    {
+        auto& p = session.project();
+        std::vector<bool> now ((size_t) p.getPatternSteps());
+
+        for (size_t i = 0; i < now.size(); ++i)
+            now[i] = p.isStepOn (*track, (int) i);
+
+        const auto perBeat = p.getStepsPerBeat();
+        const auto perBar = p.getStepsPerBar();
+
+        if (now != on || perBeat != stepsPerBeat || perBar != stepsPerBar || colour != track->getColour())
+        {
+            on = std::move (now);
+            stepsPerBeat = perBeat;
+            stepsPerBar = perBar;
+            colour = track->getColour();
+            repaint();
+        }
+    }
+
+    void setPlayingStep (int step)
+    {
+        if (step == playing)
+            return;
+
+        repaint (cellBounds (playing).expanded (1));
+        playing = step;
+        repaint (cellBounds (playing).expanded (1));
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& c = colours();
+
+        for (int i = 0; i < (int) on.size(); ++i)
+        {
+            auto cell = cellBounds (i).toFloat();
+
+            if (! g.clipRegionIntersects (cell.getSmallestIntegerContainer()))
+                continue;
+
+            const bool oddBeat = (i / juce::jmax (1, stepsPerBeat)) % 2 == 1;
+
+            if (on[(size_t) i])
+                g.setColour (colour);
+            else
+                g.setColour (oddBeat ? c.controlHover : c.control);
+
+            g.fillRoundedRectangle (cell, metrics::radiusSmall);
+
+            if (i == playing)
+            {
+                g.setColour (on[(size_t) i] ? juce::Colours::white.withAlpha (0.45f) : c.textTertiary.withAlpha (0.45f));
+                g.fillRoundedRectangle (cell, metrics::radiusSmall);
+            }
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const auto step = stepAt (e.x);
+
+        if (step < 0)
+            return;
+
+        paintValue = ! e.mods.isPopupMenu() && ! on[(size_t) step];
+        lastStep = step;
+        session.project().beginUndoStep();
+        set (step);
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const auto step = juce::jlimit (0, (int) on.size() - 1, stepAt (juce::jlimit (0, getWidth() - 1, e.x)));
+
+        if (lastStep < 0 || step == lastStep)
+            return;
+
+        // Fill every step the mouse passed over, so a fast drag doesn't skip any.
+        for (int s = juce::jmin (step, lastStep); s <= juce::jmax (step, lastStep); ++s)
+            set (s);
+
+        lastStep = step;
+    }
+
+    void mouseUp (const juce::MouseEvent&) override   { lastStep = -1; }
+
+private:
+    Session& session;
+    te::AudioTrack::Ptr track;
+    std::vector<bool> on;
+    int stepsPerBeat = 4, stepsPerBar = 16, playing = -1, lastStep = -1;
+    bool paintValue = true;
+    juce::Colour colour;
+
+    float cellWidth() const     { return on.empty() ? 0.0f : (float) getWidth() / (float) on.size(); }
+
+    juce::Rectangle<int> cellBounds (int step) const
+    {
+        if (! juce::isPositiveAndBelow (step, (int) on.size()))
+            return {};
+
+        const auto w = cellWidth();
+        // A wider gap at each bar line, so bars read at a glance.
+        const auto gapLeft = (step % juce::jmax (1, stepsPerBar) == 0 && step > 0) ? 3.0f : 1.0f;
+        return juce::Rectangle<float> (w * (float) step + gapLeft, 4.0f, w - gapLeft - 1.0f, (float) getHeight() - 8.0f)
+                   .getSmallestIntegerContainer();
+    }
+
+    int stepAt (int x) const
+    {
+        const auto w = cellWidth();
+        const auto step = w > 0.0f ? (int) ((float) x / w) : -1;
+        return juce::isPositiveAndBelow (step, (int) on.size()) ? step : -1;
+    }
+
+    void set (int step)
+    {
+        if (on[(size_t) step] == paintValue)
+            return;
+
+        on[(size_t) step] = paintValue;  // show it now; the project confirms on its next notification
+        repaint (cellBounds (step).expanded (1));
+        session.project().setStep (*track, step, paintValue);
+    }
+};
 
 //==============================================================================
 class ChannelList::Row  : public juce::Component
 {
 public:
-    Row (ChannelList& o, te::AudioTrack& t) : owner (o), track (&t)
+    Row (ChannelList& o, te::AudioTrack& t) : owner (o), track (&t), steps (o.session, t)
     {
         muteButton.setClickingTogglesState (false);
         muteButton.setOnColour (colours().warning);
@@ -78,6 +226,8 @@ public:
         windowButton.onClick = [this] { openInstrument(); };
         addAndMakeVisible (windowButton);
 
+        addAndMakeVisible (steps);
+
         refresh();
     }
 
@@ -87,6 +237,7 @@ public:
     }
 
     te::AudioTrack& getTrack() const    { return *track; }
+    StepStrip& getSteps()               { return steps; }
     bool isSelected() const             { return project().getSelectedChannel() == track.get(); }
 
     void refresh()
@@ -123,6 +274,7 @@ public:
             detail = newDetail;
             instrumentMissing = missing;
             colour = track->getColour();
+            steps.refresh();
             repaint();
         }
 
@@ -171,23 +323,26 @@ public:
         auto r = getLocalBounds().reduced (metrics::s, 2).withTrimmedLeft (4 + metrics::s).withTrimmedRight (metrics::s);
         const int cy = r.getCentreY();
 
+        // FL's channel rack order: mute/solo, pan and volume, name, then the steps.
         muteButton.setBounds (r.removeFromLeft (28).withSizeKeepingCentre (28, 28));
         soloButton.setBounds (r.removeFromLeft (28).withSizeKeepingCentre (28, 28));
+        r.removeFromLeft (metrics::s);
+        pan.setBounds (r.removeFromLeft (30).withSizeKeepingCentre (30, 30));
+        r.removeFromLeft (metrics::xs);
+        volume.setBounds (r.removeFromLeft (30).withSizeKeepingCentre (30, 30));
         r.removeFromLeft (metrics::m);
 
-        windowButton.setBounds (r.removeFromRight (28).withSizeKeepingCentre (28, 28));
-        r.removeFromRight (metrics::m);
-        pan.setBounds (r.removeFromRight (30).withSizeKeepingCentre (30, 30));
-        r.removeFromRight (metrics::m);
+        auto nameArea = r.removeFromLeft (nameWidth);
+        nameLabel.setBounds (nameArea.withHeight (20).withY (cy - 19).translated (-3, 0));
+        detailArea = nameArea.withY (cy + 2).withHeight (16);
+        r.removeFromLeft (metrics::s);
+        meter.setBounds (r.removeFromLeft (6).reduced (0, 10));
+        r.removeFromLeft (metrics::s);
+        windowButton.setBounds (r.removeFromLeft (28).withSizeKeepingCentre (28, 28));
+        r.removeFromLeft (metrics::m);
 
-        const bool roomy = r.getWidth() > 420;
-        volume.setBounds (r.removeFromRight (roomy ? 150 : 100).withSizeKeepingCentre (roomy ? 150 : 100, 20));
-        r.removeFromRight (metrics::m);
-        meter.setBounds (r.removeFromRight (roomy ? 90 : 56).withSizeKeepingCentre (roomy ? 90 : 56, 8));
-        r.removeFromRight (metrics::m);
-
-        nameLabel.setBounds (r.withHeight (20).withY (cy - 19).translated (-3, 0));
-        detailArea = r.withY (cy + 2).withHeight (16);
+        const auto numSteps = juce::jmax (1, owner.session.project().getPatternSteps());
+        steps.setBounds (r.withWidth (juce::jmin (r.getWidth(), numSteps * maxStepWidth)));
     }
 
     void mouseEnter (const juce::MouseEvent&) override  { repaint(); }
@@ -217,8 +372,9 @@ private:
     IconButton soloButton { "headphones", "Solo (Alt+S)" };
     IconButton windowButton { "app-window", "Show the instrument's window (Return)" };
     juce::Label nameLabel;
-    LevelMeter meter;
-    Fader volume;
+    LevelMeter meter { true };
+    Knob volume;
+    StepStrip steps;
     Knob pan;
     juce::String detail;
     bool instrumentMissing = false;
@@ -294,7 +450,7 @@ ChannelList::ChannelList (Session& s, AppActions& a) : session (s), actions (a)
     addAndMakeVisible (addButton);
 
     viewport.setViewedComponent (&rowHolder, false);
-    viewport.setScrollBarsShown (true, false);
+    viewport.setScrollBarsShown (true, true);
     viewport.setWantsKeyboardFocus (false);
     addAndMakeVisible (viewport);
 
@@ -362,6 +518,37 @@ void ChannelList::projectSelectionChanged()
     scrollToSelected();
 }
 
+void ChannelList::projectNotesChanged()
+{
+    for (auto* row : rows)
+        row->getSteps().refresh();
+}
+
+void ChannelList::projectTransportSettingsChanged()
+{
+    // Loop length or time signature may have changed the number of steps.
+    layoutRows();
+
+    for (auto* row : rows)
+    {
+        row->resized();
+        row->getSteps().refresh();
+    }
+}
+
+void ChannelList::updatePlayingStep()
+{
+    const auto step = session.project().getPlayingStep();
+
+    if (step == playingStep)
+        return;
+
+    playingStep = step;
+
+    for (auto* row : rows)
+        row->getSteps().setPlayingStep (step);
+}
+
 void ChannelList::scrollToSelected()
 {
     for (auto* row : rows)
@@ -421,13 +608,13 @@ void ChannelList::paint (juce::Graphics& g)
     auto header = getLocalBounds().removeFromTop (headerHeight).reduced (metrics::l, 0);
     g.setColour (c.textPrimary);
     g.setFont (fonts::semibold (fonts::title));
-    g.drawText ("Channels", header, juce::Justification::centredLeft, false);
+    g.drawText ("Channel Rack", header, juce::Justification::centredLeft, false);
 
     if (! rows.isEmpty())
     {
         g.setColour (c.textTertiary);
         g.setFont (fonts::regular (fonts::body));
-        const auto w = juce::GlyphArrangement::getStringWidth (fonts::semibold (fonts::title), "Channels");
+        const auto w = juce::GlyphArrangement::getStringWidth (fonts::semibold (fonts::title), "Channel Rack");
         g.drawText (juce::String (rows.size()), header.withTrimmedLeft ((int) w + metrics::s), juce::Justification::centredLeft, false);
     }
 
@@ -461,7 +648,9 @@ void ChannelList::resized()
 
 void ChannelList::layoutRows()
 {
-    const int w = viewport.getMaximumVisibleWidth();
+    // Steps never get narrower than minStepWidth: a long pattern scrolls sideways instead.
+    const int needed = fixedRowWidth + session.project().getPatternSteps() * minStepWidth;
+    const int w = juce::jmax (viewport.getMaximumVisibleWidth(), needed);
     int y = 0;
 
     for (auto* row : rows)

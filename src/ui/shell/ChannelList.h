@@ -10,10 +10,10 @@
 namespace tune::ui
 {
 /**
-    The phase 2 channel list: one row per instrument channel with mute, solo, name,
-    level meter, volume and pan, and a button for the instrument's own window.
-    Click a row to select it (the computer keyboard and MIDI inputs play the selected channel).
-    Phase 3 grows this into the channel rack.
+    The channel rack (FL Studio's): one row per instrument channel with mute, solo, pan,
+    volume, name, level meter, a button for the instrument's window, and the channel's steps
+    in the pattern. Click a row to select it (the computer keyboard and MIDI inputs play the
+    selected channel). The current step lights up while playing.
 */
 class ChannelList  : public juce::Component,
                      private Session::Listener,
@@ -32,6 +32,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
 
     class Row;
+    class StepStrip;
 
 private:
     Session& session;
@@ -50,7 +51,13 @@ private:
     void sessionProjectChanged() override;
     void projectStructureChanged() override     { rebuild(); }
     void projectSelectionChanged() override;
+    void projectNotesChanged() override;
+    void projectTransportSettingsChanged() override;
     void timerCallback() override;
+
+    int playingStep = -1;
+    void updatePlayingStep();
+    juce::VBlankAttachment vblank { this, [this] { updatePlayingStep(); } };
 };
 
 } // namespace tune::ui
