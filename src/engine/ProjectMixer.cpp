@@ -108,11 +108,16 @@ void Project::setChannelInsert (te::AudioTrack& channel, te::AudioTrack* insert)
 
 juce::Array<te::AudioTrack*> Project::getChannelsRoutedTo (te::AudioTrack& insert) const
 {
+    // Instrument channels and audio tracks (the rack's audio clip channels) alike.
     juce::Array<te::AudioTrack*> result;
 
     for (auto* c : getChannels())
         if (getChannelInsert (*c) == &insert)
             result.add (c);
+
+    for (auto* a : getAudioTracks())
+        if (getChannelInsert (*a) == &insert)
+            result.add (a);
 
     return result;
 }
@@ -513,4 +518,53 @@ te::AudioTrack* Project::bounceChannel (te::AudioTrack& channel, const juce::Fil
     return bounced;
 }
 
+} // namespace tune
+
+namespace tune
+{
+te::AudioTrack* Project::getMixerCursor() const
+{
+    for (auto* t : getInserts())
+        if (t->itemID == selectedMixerTrackID)
+            return t;
+
+    return nullptr;
+}
+
+int Project::routeChannelsToOwnInserts (const juce::Array<te::AudioTrack*>& channels, juce::String& error)
+{
+    // Inserts nothing plays into and with no effects are free: used first, in order.
+    juce::Array<te::AudioTrack*> free;
+
+    for (auto* insert : getInserts())
+        if (getChannelsRoutedTo (*insert).isEmpty() && getEffects (*insert).isEmpty())
+            free.add (insert);
+
+    int routed = 0;
+
+    for (auto* channel : channels)
+    {
+        if (isInsert (*channel))
+            continue;
+
+        // Already alone on an insert: that one is its own.
+        if (auto* current = getChannelInsert (*channel))
+            if (getChannelsRoutedTo (*current).size() == 1)
+                continue;
+
+        te::AudioTrack* insert = nullptr;
+
+        if (! free.isEmpty())
+            insert = free.removeAndReturn (0);
+        else if ((insert = addInsert (error)) == nullptr)
+            break;
+
+        renameChannel (*insert, channel->getName());
+        insert->setColour (channel->getColour());
+        setChannelInsert (*channel, insert);
+        ++routed;
+    }
+
+    return routed;
+}
 } // namespace tune

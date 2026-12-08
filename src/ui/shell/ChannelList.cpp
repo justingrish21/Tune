@@ -1,4 +1,5 @@
 #include "ChannelList.h"
+#include "ui/controls/ColourMenu.h"
 #include "engine/Music.h"
 #include "ui/design/Theme.h"
 #include "ui/design/Fonts.h"
@@ -416,7 +417,7 @@ public:
     {
         auto& p = project();
         return audio ? p.getSelectedAudioTrack() == track.get()
-                     : p.getSelectedAudioTrack() == nullptr && p.getSelectedChannel() == track.get();
+                     : p.getSelectedAudioTrack() == nullptr && p.isChannelSelected (*track);
     }
 
     void select()
@@ -577,11 +578,70 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override
     {
-        select();
+        auto& p = project();
+
+        // Ctrl/Cmd-click adds or removes a channel, Shift-click selects a range (FL's way);
+        // right-clicking a selected channel keeps the selection for the menu to act on.
+        // A plain click on a channel of a multiple selection keeps the selection until the
+        // mouse comes up without a drag, so the whole selection can be dragged.
+        selectOnMouseUp = false;
+        const bool wasSelected = isSelected();
+
+        if (! audio && ! e.mods.isPopupMenu() && e.mods.isCommandDown())
+            p.toggleChannelSelected (*track);
+        else if (! audio && ! e.mods.isPopupMenu() && e.mods.isShiftDown())
+            p.selectChannelsTo (*track);
+        else if (! audio && ! e.mods.isPopupMenu() && isSelected() && p.getSelectedChannels().size() > 1)
+        {
+            selectOnMouseUp = true;
+            p.makeSelectedChannelCurrent (*track);
+        }
+        else if (! (e.mods.isPopupMenu() && isSelected()))
+            select();
+        else if (! audio && p.getSelectedChannel() != track.get())
+            p.makeSelectedChannelCurrent (*track);
+
         owner.grabKeyboardFocus();
 
         if (e.mods.isPopupMenu())
-            showMenu();
+        {
+            // A menu opened in the same message as a new selection was closed again by the
+            // selection's side effects (live input re-routing), so it waits for them.
+            if (wasSelected)
+                showMenu();
+            else
+                juce::MessageManager::callAsync ([row = juce::Component::SafePointer<Row> (this)]
+                {
+                    if (row != nullptr)
+                        row->showMenu();
+                });
+        }
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        // Drag a channel (or the selected channels) up or down to reorder them.
+        if (audio || e.mods.isPopupMenu() || e.mods.isCommandDown() || e.mods.isShiftDown())
+            return;
+
+        if (owner.reordering || std::abs (e.getDistanceFromDragStartY()) > 5)
+            owner.dragRows (e.getEventRelativeTo (&owner));
+    }
+
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (owner.reordering)
+        {
+            selectOnMouseUp = false;
+            owner.dropRows (*track);   // may rebuild the rows: nothing after this touches the row
+            return;
+        }
+
+        if (selectOnMouseUp)
+        {
+            selectOnMouseUp = false;
+            select();
+        }
     }
 
     void mouseDoubleClick (const juce::MouseEvent& e) override
@@ -610,29 +670,65 @@ private:
     bool instrumentMissing = false;
     juce::Colour colour;
     juce::Rectangle<int> detailArea;
+    bool selectOnMouseUp = false;
 
     Project& project() const    { return owner.session.project(); }
 
     void showMenu()
     {
-        juce::PopupMenu colourMenu;
-        for (auto col : Project::getChannelPalette())
+        // Looks the track up again by ID: the menu may outlive this row.
+        auto colourMenu = makeColourMenu (track->getColour(),
+                                          [proj = juce::WeakReference<Project> (&project()), id = track->itemID] (juce::Colour col)
         {
-            juce::PopupMenu::Item item;
-            item.text = juce::String();
-            item.colour = col;
-            item.isTicked = track->getColour() == col;
-            item.action = [this, col] { project().beginUndoStep(); project().setChannelColour (*track, col); };
+            if (proj != nullptr)
+            {
+                if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (proj->getEdit(), id)))
+                {
+                    proj->beginUndoStep();
+                    proj->setChannelColour (*t, col);
+                }
+            }
+        });
 
-            // A swatch as the item's icon.
-            auto swatch = std::make_unique<juce::DrawablePath>();
-            juce::Path p;
-            p.addRoundedRectangle (0.0f, 0.0f, 14.0f, 14.0f, 3.0f);
-            swatch->setPath (p);
-            swatch->setFill (col);
-            item.image = std::move (swatch);
-            item.text = "     ";
-            colourMenu.addItem (std::move (item));
+        // Group: for every selected channel (this one's selected: the click selected it), or
+        // just this audio track. Found again by ID when picked.
+        juce::PopupMenu groupMenu;
+        {
+            auto& p = project();
+            juce::Array<te::EditItemID> ids;
+
+            if (audio)
+                ids.add (track->itemID);
+            else
+                for (auto* t : p.getSelectedChannels())
+                    ids.add (t->itemID);
+
+            auto assign = [proj = juce::WeakReference<Project> (&p), ids] (int group)
+            {
+                return [proj, ids, group]
+                {
+                    if (proj == nullptr)
+                        return;
+
+                    proj->beginUndoStep();
+
+                    for (auto id : ids)
+                        if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (proj->getEdit(), id)))
+                            proj->setChannelGroup (*t, group);
+                };
+            };
+
+            const auto current = p.getChannelGroup (*track);
+            groupMenu.addItem ("No Group", true, current == 0, assign (0));
+
+            for (auto g : p.getChannelGroups())
+                groupMenu.addItem (p.getChannelGroupName (g), true, current == g, assign (g));
+
+            if (! audio)
+            {
+                groupMenu.addSeparator();
+                groupMenu.addItem ("New Group from Selected Channels", [&acts = owner.actions] { acts.runCommand (commands::groupSelectedChannels); });
+            }
         }
 
         juce::PopupMenu m;
@@ -642,6 +738,7 @@ private:
             m.addItem ("Arm for Recording", true, project().getArmedTrack() == track.get(), [this] { toggleArmed(); });
             m.addItem ("Rename", [this] { startRenaming(); });
             m.addSubMenu ("Colour", colourMenu);
+            m.addSubMenu ("Group", groupMenu);
             m.addSeparator();
             m.addItem ("Route to New Insert", [&acts = owner.actions] { acts.runCommand (commands::routeToNewInsert); });
         }
@@ -658,13 +755,31 @@ private:
                 project().beginUndoStep();
                 project().cloneChannel (*track); // may rebuild the rows: nothing after this touches the row
             });
+            m.addSubMenu ("Group", groupMenu);
             m.addSeparator();
             {
-                // These act on the selected channel: this one (selected on the click that opened the menu).
+                // These act on the selected channels: this one is among them (the click that
+                // opened the menu selected it, or kept the selection it was part of).
                 auto& acts = owner.actions;
-                m.addItem (project().isChannelFrozen (*track) ? "Unfreeze" : "Freeze", [&acts] { acts.runCommand (commands::freezeChannel); });
+                auto& p = project();
+                const auto chosen = p.getSelectedChannels().size();
+                const auto which = chosen > 1 ? juce::String (" (") + juce::String (chosen) + " channels)" : juce::String();
+
+                m.addItem ("Fill Each 2 Steps" + which, [&acts] { acts.runCommand (commands::fillEach2Steps); });
+                m.addItem ("Fill Each 4 Steps" + which, [&acts] { acts.runCommand (commands::fillEach4Steps); });
+                m.addItem ("Fill Each 8 Steps" + which, [&acts] { acts.runCommand (commands::fillEach8Steps); });
+                m.addItem ("Clear Steps" + which, [&acts] { acts.runCommand (commands::clearSteps); });
+                m.addSeparator();
+                m.addItem ("Move Up", [&acts] { acts.runCommand (commands::moveChannelUp); });
+                m.addItem ("Move Down", [&acts] { acts.runCommand (commands::moveChannelDown); });
+                m.addSeparator();
+                m.addItem (p.isChannelFrozen (*track) ? "Unfreeze" : "Freeze", [&acts] { acts.runCommand (commands::freezeChannel); });
                 m.addItem ("Bounce Pattern to Sampler", [&acts] { acts.runCommand (commands::bounceChannel); });
                 m.addItem ("Route to New Insert", [&acts] { acts.runCommand (commands::routeToNewInsert); });
+
+                auto* mixerCursor = p.getMixerCursor();
+                m.addItem ("Route" + which + " to " + (mixerCursor != nullptr ? mixerTrackNumber (p, mixerCursor) + " " + mixerCursor->getName() : juce::String ("the Master")),
+                           [&acts] { acts.runCommand (commands::routeSelectedChannels); });
             }
         }
         m.addSeparator();
@@ -696,6 +811,60 @@ private:
 };
 
 //==============================================================================
+/** The rack header's group picker (FL's filter groups): shows "All" or the group shown,
+    and opens the group menu when clicked. */
+class ChannelList::GroupPicker  : public juce::Component,
+                                  public juce::SettableTooltipClient
+{
+public:
+    explicit GroupPicker (ChannelList& o) : owner (o)
+    {
+        setRepaintsOnMouseActivity (true);
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        setTooltip ("Channel group shown in the rack (Ctrl+Alt+G shows the next)");
+    }
+
+    juce::String getText() const
+    {
+        auto& p = owner.session.project();
+        const auto g = p.getShownChannelGroup();
+        return g != 0 ? p.getChannelGroupName (g) : juce::String ("All");
+    }
+
+    int getIdealWidth() const
+    {
+        return juce::jlimit (64, 180, (int) juce::GlyphArrangement::getStringWidth (fonts::semibold (fonts::body), getText()) + 40);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& c = colours();
+        auto r = getLocalBounds().toFloat();
+        const bool filtered = owner.session.project().getShownChannelGroup() != 0;
+
+        g.setColour (isMouseOver() ? c.controlHover : c.control);
+        g.fillRoundedRectangle (r, metrics::radius);
+
+        if (filtered)
+        {
+            g.setColour (c.accent.withAlpha (0.7f));
+            g.drawRoundedRectangle (r.reduced (0.5f), metrics::radius, 1.0f);
+        }
+
+        auto content = r.reduced (10.0f, 0.0f);
+        icons::draw (g, "chevron-down", content.removeFromRight (12.0f).withSizeKeepingCentre (12.0f, 12.0f), c.textSecondary);
+        g.setColour (filtered ? c.textPrimary : c.textSecondary);
+        g.setFont (fonts::semibold (fonts::body));
+        g.drawText (getText(), content.withTrimmedRight (4.0f), juce::Justification::centredLeft, true);
+    }
+
+    void mouseDown (const juce::MouseEvent&) override   { owner.showGroupMenu(); }
+
+private:
+    ChannelList& owner;
+};
+
+//==============================================================================
 ChannelList::ChannelList (Session& s, AppActions& a) : session (s), actions (a)
 {
     setOpaque (true);
@@ -704,6 +873,19 @@ ChannelList::ChannelList (Session& s, AppActions& a) : session (s), actions (a)
     addButton.setLabel ("Add Instrument");
     addButton.onClick = [this] { actions.showAddInstrumentMenu (&addButton); };
     addAndMakeVisible (addButton);
+
+    fullScreenButton.onClick = [this] { if (onFullScreenClicked) onFullScreenClicked(); };
+    addAndMakeVisible (fullScreenButton);
+
+    groupPicker = std::make_unique<GroupPicker> (*this);
+    addAndMakeVisible (*groupPicker);
+
+    groupNameEditor.setFont (fonts::semibold (fonts::body));
+    groupNameEditor.setJustification (juce::Justification::centredLeft);
+    groupNameEditor.onReturnKey = [this] { finishRenamingGroup (true); };
+    groupNameEditor.onEscapeKey = [this] { finishRenamingGroup (false); };
+    groupNameEditor.onFocusLost = [this] { finishRenamingGroup (true); };
+    addChildComponent (groupNameEditor);
 
     viewport.setViewedComponent (&rowHolder, false);
     viewport.setScrollBarsShown (true, true);
@@ -742,9 +924,21 @@ void ChannelList::sessionProjectChanged()
 
 void ChannelList::rebuild()
 {
-    // Instrument channels, then audio tracks (FL's audio clip channels).
-    auto channels = session.project().getChannels();
-    channels.addArray (session.project().getAudioTracks());
+    // Instrument channels, then audio tracks (FL's audio clip channels): those in the group
+    // shown, if one is.
+    auto& p = session.project();
+    juce::Array<te::AudioTrack*> channels;
+
+    for (auto* t : p.getChannels())
+        if (p.isShownInRack (*t))
+            channels.add (t);
+
+    for (auto* t : p.getAudioTracks())
+        if (p.isShownInRack (*t))
+            channels.add (t);
+
+    layoutHeader();   // the group's name may have changed
+    groupPicker->repaint();
     bool same = channels.size() == rows.size();
 
     for (int i = 0; same && i < channels.size(); ++i)
@@ -843,7 +1037,10 @@ void ChannelList::timerCallback()
 
 bool ChannelList::keyPressed (const juce::KeyPress& key)
 {
-    if (key.isKeyCode (juce::KeyPress::deleteKey) || key.isKeyCode (juce::KeyPress::backspaceKey))
+    // Plain Delete or Backspace only: with modifiers they are other commands' shortcuts
+    // (Ctrl+Alt+Backspace clears steps), which isKeyCode alone would swallow.
+    if ((key.isKeyCode (juce::KeyPress::deleteKey) || key.isKeyCode (juce::KeyPress::backspaceKey))
+        && ! key.getModifiers().isAnyModifierKeyDown())
     {
         auto& p = session.project();
 
@@ -876,7 +1073,19 @@ void ChannelList::paint (juce::Graphics& g)
         g.drawText (juce::String (rows.size()), header.withTrimmedLeft ((int) w + metrics::s), juce::Justification::centredLeft, false);
     }
 
-    if (rows.isEmpty())
+    if (rows.isEmpty() && session.project().getShownChannelGroup() != 0)
+    {
+        auto area = getLocalBounds().withTrimmedTop (headerHeight).reduced (metrics::xl);
+        auto block = area.withSizeKeepingCentre (juce::jmin (420, area.getWidth()), 70);
+        g.setColour (c.textPrimary);
+        g.setFont (fonts::semibold (fonts::title));
+        g.drawText ("No channels in this group", block.removeFromTop (22), juce::Justification::centred, false);
+        g.setColour (c.textSecondary);
+        g.setFont (fonts::regular (fonts::body));
+        g.drawFittedText ("Show All, then right-click a channel and choose Group.", block.removeFromTop (40),
+                          juce::Justification::centred, 2);
+    }
+    else if (rows.isEmpty())
     {
         auto area = getLocalBounds().withTrimmedTop (headerHeight).reduced (metrics::xl);
         auto block = area.withSizeKeepingCentre (juce::jmin (420, area.getWidth()), 150);
@@ -897,11 +1106,153 @@ void ChannelList::paint (juce::Graphics& g)
 void ChannelList::resized()
 {
     auto r = getLocalBounds();
-    auto header = r.removeFromTop (headerHeight).reduced (metrics::l, 0);
-    addButton.setBounds (header.removeFromRight (addButton.getIdealWidth (30)).withSizeKeepingCentre (addButton.getIdealWidth (30), 30));
-
+    r.removeFromTop (headerHeight);
+    layoutHeader();
     viewport.setBounds (r);
     layoutRows();
+}
+
+void ChannelList::layoutHeader()
+{
+    // Title and count, the group picker; Add Instrument and full screen on the right.
+    auto header = getLocalBounds().removeFromTop (headerHeight).reduced (metrics::l, 0);
+    addButton.setBounds (header.removeFromRight (addButton.getIdealWidth (30)).withSizeKeepingCentre (addButton.getIdealWidth (30), 30));
+    header.removeFromRight (metrics::s);
+    fullScreenButton.setBounds (header.removeFromRight (28).withSizeKeepingCentre (28, 26));
+
+    const auto title = juce::GlyphArrangement::getStringWidth (fonts::semibold (fonts::title), "Channel Rack")
+                     + juce::GlyphArrangement::getStringWidth (fonts::regular (fonts::body), "000");
+    header.removeFromLeft ((int) title + metrics::s + metrics::m);
+    const auto w = juce::jmin (groupPicker->getIdealWidth(), juce::jmax (0, header.getWidth() - metrics::m));
+    groupPicker->setBounds (header.removeFromLeft (w).withSizeKeepingCentre (w, 26));
+    groupNameEditor.setBounds (groupPicker->getBounds().withWidth (juce::jmax (160, w)));
+}
+
+void ChannelList::setFullScreenShown (bool isFullScreen)
+{
+    fullScreenButton.setIcon (isFullScreen ? "minimize-2" : "maximize-2");
+    fullScreenButton.setTooltip (isFullScreen ? "Leave full screen (Ctrl+Shift+F6)" : "Full screen channel rack (Ctrl+Shift+F6)");
+}
+
+void ChannelList::showGroupMenu()
+{
+    auto& p = session.project();
+    juce::WeakReference<Project> proj (&p);
+    const auto shown = p.getShownChannelGroup();
+
+    auto show = [proj] (int group) { return [proj, group] { if (proj != nullptr) proj->setShownChannelGroup (group); }; };
+
+    juce::PopupMenu m;
+    m.addItem ("All", true, shown == 0, show (0));
+
+    for (auto g : p.getChannelGroups())
+        m.addItem (p.getChannelGroupName (g), true, shown == g, show (g));
+
+    m.addSeparator();
+    m.addItem ("New Group from Selected Channels", p.getSelectedChannel() != nullptr, false,
+               [&acts = actions] { acts.runCommand (commands::groupSelectedChannels); });
+
+    if (shown != 0)
+    {
+        m.addItem ("Rename Group", [this] { startRenamingGroup(); });
+        m.addItem ("Delete Group (Keeps Its Channels)", [proj, shown]
+        {
+            if (proj != nullptr)
+            {
+                proj->beginUndoStep();
+                proj->removeChannelGroup (shown);
+            }
+        });
+    }
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (groupPicker.get()));
+}
+
+void ChannelList::startRenamingGroup()
+{
+    auto& p = session.project();
+
+    if (p.getShownChannelGroup() == 0)
+        return;
+
+    groupNameEditor.setText (p.getChannelGroupName (p.getShownChannelGroup()), false);
+    groupNameEditor.setVisible (true);
+    groupNameEditor.selectAll();
+    groupNameEditor.grabKeyboardFocus();
+}
+
+void ChannelList::finishRenamingGroup (bool keep)
+{
+    if (! groupNameEditor.isVisible())
+        return;
+
+    groupNameEditor.setVisible (false);   // first: losing focus calls this again
+    auto& p = session.project();
+    const auto group = p.getShownChannelGroup();
+    const auto name = groupNameEditor.getText().trim();
+
+    if (keep && group != 0 && name.isNotEmpty() && name != p.getChannelGroupName (group))
+    {
+        p.beginUndoStep();
+        p.renameChannelGroup (group, name);
+    }
+
+    grabKeyboardFocus();
+}
+
+juce::Array<te::AudioTrack*> ChannelList::shownChannels() const
+{
+    juce::Array<te::AudioTrack*> result;
+
+    for (auto* row : rows)
+        if (! row->isAudio())
+            result.add (&row->getTrack());
+
+    return result;
+}
+
+void ChannelList::dragRows (const juce::MouseEvent& e)
+{
+    reordering = true;
+    viewport.autoScroll (e.x - viewport.getX(), e.y - viewport.getY(), 20, 8);
+
+    // The gap nearest the mouse among the instrument channels' rows.
+    const auto y = e.y - viewport.getY() + viewport.getViewPositionY();
+    const auto index = juce::jlimit (0, shownChannels().size(), juce::roundToInt ((double) y / rowHeight));
+
+    if (index != reorderIndex)
+    {
+        reorderIndex = index;
+        repaint();
+    }
+}
+
+void ChannelList::dropRows (te::AudioTrack& dragged)
+{
+    const auto shown = shownChannels();
+    const auto index = reorderIndex;
+    reordering = false;
+    reorderIndex = -1;
+    repaint();
+
+    if (index < 0)
+        return;
+
+    // The dragged channel, or all selected ones if it's one of them.
+    auto& p = session.project();
+    auto moving = p.isChannelSelected (dragged) ? p.getSelectedChannels() : juce::Array<te::AudioTrack*> { &dragged };
+
+    // The insertion point in the full channel list (other groups' channels may sit between).
+    const auto all = p.getChannels();
+    const auto target = index < shown.size() ? all.indexOf (shown[index]) : all.indexOf (shown.getLast()) + 1;
+
+    // Dropped where it already is: nothing to do.
+    const auto from = all.indexOf (moving.getFirst());
+    if (moving.size() == 1 && (target == from || target == from + 1))
+        return;
+
+    p.beginUndoStep();
+    p.moveChannelsTo (moving, target);
 }
 
 void ChannelList::layoutRows()
@@ -1009,6 +1360,15 @@ void ChannelList::filesDropped (const juce::StringArray& paths, int x, int y)
 
 void ChannelList::paintOverChildren (juce::Graphics& g)
 {
+    if (reordering && reorderIndex >= 0)
+    {
+        // Where the dragged channels will go: a line between rows.
+        const auto y = viewport.getY() + reorderIndex * rowHeight - viewport.getViewPositionY();
+        g.setColour (colours().accent);
+        g.fillRoundedRectangle (juce::Rectangle<float> ((float) metrics::s, (float) y - 1.5f,
+                                                        (float) (viewport.getWidth() - 2 * metrics::s), 3.0f), 1.5f);
+    }
+
     if (! dropping)
         return;
 

@@ -29,6 +29,8 @@ struct AppActions
     virtual void startRenamingSelectedChannel() = 0;
     /// Shows the piano roll (for the selected channel) and gives it the keyboard.
     virtual void showPianoRoll() = 0;
+    /// Shows the channel rack (for the current pattern) and gives it the keyboard.
+    virtual void showChannelRack() = 0;
 
     /// A short message in the status bar.
     virtual void flash (const juce::String&) = 0;

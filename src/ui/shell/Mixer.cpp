@@ -1,4 +1,5 @@
 #include "Mixer.h"
+#include "ui/controls/ColourMenu.h"
 #include "engine/Music.h"
 #include "ui/controls/Fader.h"
 #include "ui/controls/Knob.h"
@@ -204,6 +205,12 @@ public:
         const auto newColour = insert != nullptr ? insert->getColour() : colours().accent;
         const auto newVolume = insert != nullptr ? p.getChannelVolumeDb (*insert) : p.getMasterVolumeDb();
 
+        // The colours of the channels routed here, as chips under the colour tab.
+        juce::Array<juce::Colour> newRouted;
+        if (insert != nullptr)
+            for (auto* ch : p.getChannelsRoutedTo (*insert))
+                newRouted.add (ch->getColour());
+
         if (! nameLabel.isBeingEdited() && nameLabel.getText() != name)
             nameLabel.setText (name, juce::dontSendNotification);
 
@@ -226,13 +233,14 @@ public:
         const bool selected = isSelected(), output = isSelectedChannelsOutput();
 
         if (newNumber != number || newColour != colour || std::abs (newVolume - volumeDb) > 0.05f
-             || selected != wasSelected || output != wasOutput)
+             || selected != wasSelected || output != wasOutput || newRouted != routedColours)
         {
             number = newNumber;
             colour = newColour;
             volumeDb = newVolume;
             wasSelected = selected;
             wasOutput = output;
+            routedColours = newRouted;
             repaint();
         }
 
@@ -263,7 +271,20 @@ public:
 
         // Colour tab along the top.
         g.setColour (colour);
-        g.fillRoundedRectangle (r.removeFromTop (4.0f).reduced (metrics::m, 0.0f).translated (0.0f, 4.0f), 2.0f);
+        const auto tab = r.removeFromTop (4.0f).reduced (metrics::m, 0.0f).translated (0.0f, 4.0f);
+        g.fillRoundedRectangle (tab, 2.0f);
+
+        // Under it, a chip for each channel routed here, in the channel's colour.
+        if (! routedColours.isEmpty())
+        {
+            const auto chip = juce::jmin (10.0f, (tab.getWidth() - 2.0f * (float) (routedColours.size() - 1)) / (float) routedColours.size());
+
+            for (int i = 0; i < routedColours.size(); ++i)
+            {
+                g.setColour (routedColours[i]);
+                g.fillRoundedRectangle (tab.getX() + (float) i * (chip + 2.0f), tab.getBottom() + 2.0f, chip, 3.0f, 1.0f);
+            }
+        }
 
         g.setColour (c.textTertiary);
         g.setFont (fonts::semibold (fonts::caption));
@@ -327,6 +348,7 @@ private:
     juce::Rectangle<int> numberArea, dbArea;
     juce::String number;
     juce::Colour colour;
+    juce::Array<juce::Colour> routedColours;
     float volumeDb = 0.0f;
     bool wasSelected = false, wasOutput = false;
 
@@ -363,23 +385,10 @@ private:
             };
         };
 
-        juce::PopupMenu colourMenu;
-        for (auto col : Project::getChannelPalette())
+        auto colourMenu = makeColourMenu (insert->getColour(), [withInsert] (juce::Colour col)
         {
-            juce::PopupMenu::Item item;
-            item.colour = col;
-            item.isTicked = insert->getColour() == col;
-            item.action = withInsert ([col] (Project& pr, te::AudioTrack& t) { pr.beginUndoStep(); pr.setChannelColour (t, col); });
-
-            auto swatch = std::make_unique<juce::DrawablePath>();
-            juce::Path path;
-            path.addRoundedRectangle (0.0f, 0.0f, 14.0f, 14.0f, 3.0f);
-            swatch->setPath (path);
-            swatch->setFill (col);
-            item.image = std::move (swatch);
-            item.text = "     ";
-            colourMenu.addItem (std::move (item));
-        }
+            withInsert ([col] (Project& pr, te::AudioTrack& t) { pr.beginUndoStep(); pr.setChannelColour (t, col); }) ();
+        });
 
         juce::PopupMenu sendMenu;
         for (auto* target : p.getInserts())
@@ -458,6 +467,9 @@ Mixer::Mixer (Session& s, AppActions& a) : session (s), actions (a)
             actions.flash (error);
     };
     content.addAndMakeVisible (addButton);
+
+    fullScreenButton.onClick = [this] { if (onFullScreenClicked) onFullScreenClicked(); };
+    addAndMakeVisible (fullScreenButton);
 
     session.addListener (this);
     attach();
@@ -611,13 +623,27 @@ void Mixer::mouseDown (const juce::MouseEvent&)
 
 void Mixer::paint (juce::Graphics& g)
 {
-    g.fillAll (colours().panel);
+    const auto& c = colours();
+    g.fillAll (c.panel);
+
+    // The tool column on the right (full screen).
+    g.setColour (c.separator);
+    g.fillRect (viewport.getRight(), 0, 1, getHeight());
 }
 
 void Mixer::resized()
 {
-    viewport.setBounds (getLocalBounds());
+    auto r = getLocalBounds();
+    auto tools = r.removeFromRight (toolColumnWidth);
+    fullScreenButton.setBounds (tools.removeFromTop (28 + 2 * metrics::s).withSizeKeepingCentre (28, 26));
+    viewport.setBounds (r);
     layoutStrips();
+}
+
+void Mixer::setFullScreenShown (bool isFullScreen)
+{
+    fullScreenButton.setIcon (isFullScreen ? "minimize-2" : "maximize-2");
+    fullScreenButton.setTooltip (isFullScreen ? "Leave full screen (Ctrl+Shift+F9)" : "Full screen mixer (Ctrl+Shift+F9)");
 }
 
 } // namespace tune::ui

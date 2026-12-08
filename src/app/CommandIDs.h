@@ -36,6 +36,14 @@ enum : int
     showInstrumentWindow,
     toggleMute,
     toggleSolo,
+    fillEach2Steps,
+    fillEach4Steps,
+    fillEach8Steps,
+    clearSteps,
+    moveChannelUp,
+    moveChannelDown,
+    groupSelectedChannels,
+    showNextChannelGroup,
 
     // Mixer
     addInsert,
@@ -43,6 +51,8 @@ enum : int
     routeToNewInsert,
     freezeChannel,
     bounceChannel,
+    routeSelectedChannels,
+    routeEachChannel,
 
     // Audio: recording, and the selected audio clips in the playlist
     toggleRecord,
@@ -89,6 +99,9 @@ enum : int
     detachPianoRoll,
     detachMixer,
     togglePianoRollFullScreen,
+    togglePlaylistFullScreen,
+    toggleChannelRackFullScreen,
+    toggleMixerFullScreen,
     pianoRollDraw,
     pianoRollPaint,
     pianoRollErase,

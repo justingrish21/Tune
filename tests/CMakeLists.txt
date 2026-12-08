@@ -15,6 +15,7 @@ add_executable(tune_tests
     ComputerKeyboardTests.cpp
     PatternTests.cpp
     PlaylistTests.cpp
+    RackTests.cpp
     ScannerTests.cpp
     CrashLogTests.cpp
     TestPluginFormat.h

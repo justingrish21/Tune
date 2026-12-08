@@ -221,7 +221,7 @@ public:
 
         // The pattern's notes (every channel), repeated across the clip.
         auto notesArea = body.withTrimmedTop (titleHeight + 1.0f).reduced (2.0f, 3.0f);
-        drawNotes (g, placement, notesArea, colour);
+        drawNotes (g, placement, notesArea);
 
         // Where the pattern repeats.
         const auto patternBeats = p.getBeatsPerBar() * p.getPatternBars (placement.pattern);
@@ -237,56 +237,153 @@ public:
         g.drawRoundedRectangle (body, 3.0f, selected ? 1.5f : 1.0f);
     }
 
-    void drawNotes (juce::Graphics& g, const Project::Placement& placement, juce::Rectangle<float> area, juce::Colour colour)
+    //==============================================================================
+    /** What a pattern clip shows (FL's clip previews), worked out once per pattern and kept
+        until notes, patterns, channels or the time signature change. Channels playing a
+        single pitch (drums, steps) get a row each with their hits; the other notes share a
+        mini piano roll over their pitch range. */
+    struct PatternPreview
     {
+        struct Note { double start, length; int row; juce::Colour colour; };   // the channel's colour
+        double patternBeats = 0.0, stepBeats = 0.25;
+        std::vector<Note> melodic, hits;
+        int lowest = 0, highest = 0, numHitRows = 0;
+    };
+
+    void clearPreviews()   { previews.clear(); }
+    void lookAndFeelChanged() override   { clearPreviews(); }   // note colours follow the appearance
+
+    const PatternPreview& previewFor (int pattern)
+    {
+        auto it = previews.find (pattern);
+
+        if (it != previews.end())
+            return it->second;
+
         auto& p = owner.project();
-
-        if (area.getHeight() < 4.0f || area.getWidth() < 4.0f)
-            return;
-
-        int lowest = 127, highest = 0;
-        juce::Array<te::MidiList*> lists;
+        PatternPreview preview;
+        preview.patternBeats = p.getBeatsPerBar() * p.getPatternBars (pattern);
+        preview.stepBeats = p.getStepLength().inBeats();
+        preview.lowest = 127;
+        preview.highest = 0;
 
         for (auto* track : p.getChannels())
-            if (auto* clip = p.getPatternClip (*track, placement.pattern))
-            {
-                auto& list = clip->getSequence();
-                lists.add (&list);
+        {
+            auto* clip = p.getPatternClip (*track, pattern);
 
-                for (auto* n : list.getNotes())
+            if (clip == nullptr)
+                continue;
+
+            const auto& notes = clip->getSequence().getNotes();
+
+            if (notes.isEmpty())
+                continue;
+
+            bool onePitch = true;
+            for (auto* n : notes)
+                onePitch = onePitch && n->getNoteNumber() == notes.getFirst()->getNoteNumber();
+
+            const auto row = onePitch ? preview.numHitRows++ : 0;
+            // Each channel's notes in its own colour, lifted off the clip's tint (lighter in
+            // dark mode, darker in light).
+            const auto noteColour = track->getColour().interpolatedWith (colours().textPrimary, 0.3f);
+
+            for (auto* n : notes)
+            {
+                const auto start = n->getStartBeat().inBeats();
+
+                if (start >= preview.patternBeats)
+                    continue;
+
+                if (onePitch)
                 {
-                    lowest = juce::jmin (lowest, n->getNoteNumber());
-                    highest = juce::jmax (highest, n->getNoteNumber());
+                    preview.hits.push_back ({ start, n->getLengthBeats().inBeats(), row, noteColour });
+                }
+                else
+                {
+                    preview.melodic.push_back ({ start, n->getLengthBeats().inBeats(), n->getNoteNumber(), noteColour });
+                    preview.lowest = juce::jmin (preview.lowest, n->getNoteNumber());
+                    preview.highest = juce::jmax (preview.highest, n->getNoteNumber());
                 }
             }
+        }
 
-        if (lowest > highest)
+        return previews.emplace (pattern, std::move (preview)).first->second;
+    }
+
+    void drawNotes (juce::Graphics& g, const Project::Placement& placement, juce::Rectangle<float> area)
+    {
+        if (area.getHeight() < 4.0f || area.getWidth() < 2.0f)
             return;
 
-        lowest -= 1;
-        highest += 1;
-        const auto rows = (float) (highest - lowest + 1);
-        const auto rowH = juce::jmin (4.0f, area.getHeight() / rows);
-        const auto top = area.getCentreY() - rowH * rows * 0.5f;
-        const auto patternBeats = p.getBeatsPerBar() * p.getPatternBars (placement.pattern);
+        const auto& preview = previewFor (placement.pattern);
+
+        if ((preview.melodic.empty() && preview.hits.empty()) || preview.patternBeats <= 0.0)
+            return;
+
+        // Hit rows at the bottom (all of the area if there are no other notes), the mini
+        // piano roll above them; both scaled to the clip's height.
+        auto hitArea = area;
+        auto noteArea = area;
+
+        if (! preview.melodic.empty() && preview.numHitRows > 0)
+        {
+            hitArea = area.withTrimmedTop (area.getHeight() * 0.55f);
+            noteArea = area.withBottom (hitArea.getY() - 1.0f);
+        }
+
         const juce::Graphics::ScopedSaveState save (g);
         g.reduceClipRegion (area.getSmallestIntegerContainer());
-        g.setColour (colour.darker (0.55f));
+        const auto visible = g.getClipBounds().toFloat();
 
-        for (double offset = 0.0; offset < placement.length - 1.0e-6; offset += patternBeats)
-            for (auto* list : lists)
-                for (auto* n : list->getNotes())
-                {
-                    const auto start = n->getStartBeat().inBeats();
+        const auto stepPixels = (float) (preview.stepBeats * owner.pixelsPerBeat);
+        const auto hitWidth = juce::jmax (1.0f, juce::jmin (stepPixels * 0.6f, stepPixels - 1.0f));
+        const auto hitRowH = preview.numHitRows > 0 ? hitArea.getHeight() / (float) preview.numHitRows : 0.0f;
+        const auto hitGap = hitRowH >= 4.0f ? 1.0f : 0.0f;
 
-                    if (start >= patternBeats || offset + start >= placement.length)
-                        continue;
+        const auto pitches = (float) (preview.highest - preview.lowest + 1);
+        const auto noteRowH = preview.melodic.empty() ? 0.0f : juce::jmin (noteArea.getHeight() / pitches, noteArea.getHeight() * 0.5f);
+        const auto noteTop = noteArea.getCentreY() - noteRowH * pitches * 0.5f;
+        const auto noteGap = noteRowH >= 4.0f ? 1.0f : 0.0f;
 
-                    const auto x = owner.beatToX (placement.start + offset + start);
-                    const auto len = juce::jmin (n->getLengthBeats().inBeats(), placement.length - offset - start);
-                    const auto y = top + (float) (highest - n->getNoteNumber()) * rowH;
-                    g.fillRect (x, y, juce::jmax (1.0f, (float) (len * owner.pixelsPerBeat) - 1.0f), juce::jmax (1.0f, rowH - 0.5f));
-                }
+        juce::Colour current;
+        auto use = [&] (juce::Colour col) { if (col != current) g.setColour (current = col); };
+
+        for (double offset = 0.0; offset < placement.length - 1.0e-6; offset += preview.patternBeats)
+        {
+            // Only the repeats that show.
+            const auto repeatX = owner.beatToX (placement.start + offset);
+
+            if (repeatX > visible.getRight())
+                break;
+
+            if (owner.beatToX (placement.start + offset + preview.patternBeats) < visible.getX())
+                continue;
+
+            const auto remaining = placement.length - offset;
+
+            for (auto& n : preview.hits)
+            {
+                if (n.start >= remaining)
+                    continue;
+
+                const auto x = owner.beatToX (placement.start + offset + n.start);
+                use (n.colour);
+                g.fillRect (x, hitArea.getY() + (float) n.row * hitRowH, hitWidth, juce::jmax (1.0f, hitRowH - hitGap));
+            }
+
+            for (auto& n : preview.melodic)
+            {
+                if (n.start >= remaining)
+                    continue;
+
+                const auto x = owner.beatToX (placement.start + offset + n.start);
+                const auto len = juce::jmin (n.length, remaining - n.start);
+                const auto y = noteTop + (float) (preview.highest - n.row) * noteRowH;
+                use (n.colour);
+                g.fillRect (x, y, juce::jmax (1.0f, (float) (len * owner.pixelsPerBeat) - 1.0f), juce::jmax (1.0f, noteRowH - noteGap));
+            }
+        }
     }
 
     //==============================================================================
@@ -476,11 +573,41 @@ public:
 
     void mouseExit (const juce::MouseEvent&) override  { setHover ({}); }
 
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        // FL's double-clicks: a pattern clip opens its pattern, an audio clip its settings.
+        // Double-clicking empty space just places the current pattern (the first click did),
+        // without opening the clip it placed.
+        if (e.mods.isPopupMenu() || e.mods.isCommandDown() || e.mods.isShiftDown())
+            return;
+
+        if (auto* audio = audioAt (e.position))
+        {
+            if (audioZone (*audio, e.position) != AudioZone::menu)   // the arrow opened it already
+            {
+                dragMode = DragMode::none;
+                owner.openAudioClip (*audio, e.getScreenPosition());
+            }
+            return;
+        }
+
+        const auto hit = clipAt (e.position);
+
+        if (hit.id != 0 && hit.id != placedByClick)
+        {
+            dragMode = DragMode::none;
+            owner.openPattern (hit.pattern);
+        }
+    }
+
     void mouseDown (const juce::MouseEvent& e) override
     {
         owner.grabKeyboardFocus();
         auto& p = owner.project();
         p.beginUndoStep();
+
+        if (e.getNumberOfClicks() < 2)
+            placedByClick = 0;
 
         if (e.mods.isPopupMenu())
         {
@@ -582,6 +709,7 @@ public:
 
         if (id != 0)
         {
+            placedByClick = id;
             owner.selection = { id };
             owner.audioSelection.clear();
             dragMode = DragMode::move;
@@ -677,6 +805,8 @@ private:
     juce::Array<int> selectionBefore;
     juce::Array<te::EditItemID> audioSelectionBefore;
     std::map<juce::String, std::unique_ptr<te::SmartThumbnail>> thumbnails;
+    std::map<int, PatternPreview> previews;   // by pattern id
+    int placedByClick = 0;                    // the clip the first click of a double-click placed
 
     void setHover (te::EditItemID id)
     {
@@ -1048,6 +1178,9 @@ Playlist::Playlist (Session& s, AppActions& a) : session (s), actions (a)
     snapBox.setWantsKeyboardFocus (false);
     snapBox.onChange = [this] { session.engine().getSettings().setValue ("tune.playlist.snap", snapBox.getSelectedId()); };
     addAndMakeVisible (snapBox);
+
+    fullScreenButton.onClick = [this] { if (onFullScreenClicked) onFullScreenClicked(); };
+    addAndMakeVisible (fullScreenButton);
 
     session.addListener (this);
     project().addListener (this);
@@ -1753,9 +1886,46 @@ void Playlist::sessionProjectChanged()
 }
 
 void Playlist::projectPlaylistChanged()             { pruneSelection(); grid->pruneThumbnails(); repaintAll(); }
-void Playlist::projectPatternsChanged()             { repaintAll(); }
-void Playlist::projectNotesChanged()                { grid->repaint(); }
-void Playlist::projectTransportSettingsChanged()    { repaintAll(); }
+void Playlist::projectPatternsChanged()             { grid->clearPreviews(); repaintAll(); }
+void Playlist::projectNotesChanged()                { grid->clearPreviews(); grid->repaint(); }
+void Playlist::projectStructureChanged()            { grid->clearPreviews(); grid->repaint(); }
+void Playlist::projectTransportSettingsChanged()    { grid->clearPreviews(); repaintAll(); }
+
+void Playlist::openPattern (int pattern)
+{
+    auto& p = project();
+    p.setCurrentPattern (pattern);
+    juce::Array<te::AudioTrack*> withNotes;
+
+    for (auto* t : p.getChannels())
+        if (auto* clip = p.getPatternClip (*t, pattern))
+            if (! clip->getSequence().getNotes().isEmpty())
+                withNotes.add (t);
+
+    if (withNotes.size() == 1)
+    {
+        p.setSelectedChannel (withNotes.getFirst());
+        actions.showPianoRoll();
+    }
+    else
+    {
+        actions.showChannelRack();
+    }
+}
+
+void Playlist::openAudioClip (te::WaveAudioClip& clip, juce::Point<int> screenPos)
+{
+    if (auto* track = dynamic_cast<te::AudioTrack*> (clip.getTrack()))
+        project().setSelectedAudioTrack (track);   // the inspector shows its effects
+
+    showAudioClipMenu (clip, screenPos);
+}
+
+void Playlist::setFullScreenShown (bool isFullScreen)
+{
+    fullScreenButton.setIcon (isFullScreen ? "minimize-2" : "maximize-2");
+    fullScreenButton.setTooltip (isFullScreen ? "Leave full screen (Ctrl+Shift+F5)" : "Full screen playlist (Ctrl+Shift+F5)");
+}
 
 void Playlist::updatePlayhead()
 {
@@ -1836,7 +2006,10 @@ void Playlist::resized()
 {
     auto r = getLocalBounds();
     headerArea = r.removeFromTop (headerHeight);
-    snapBox.setBounds (headerArea.reduced (metrics::l, 0).removeFromRight (100).withSizeKeepingCentre (100, 26));
+    auto headerRow = headerArea.reduced (metrics::l, 0);
+    fullScreenButton.setBounds (headerRow.removeFromRight (28).withSizeKeepingCentre (28, 26));
+    headerRow.removeFromRight (metrics::s);
+    snapBox.setBounds (headerRow.removeFromRight (100).withSizeKeepingCentre (100, 26));
 
     hScroll.setBounds (r.removeFromBottom (scrollBarSize).withTrimmedLeft (laneHeaderWidth).withTrimmedRight (scrollBarSize));
 

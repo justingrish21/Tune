@@ -40,7 +40,7 @@ src/engine/             tune_core: no UI. TuneEngine, Project (+ ProjectPatterns
 src/app/                Main, Session (open/save/recovery), MainComponent (commands, menus), ComputerKeyboard,
                         PluginWindowKeys, CrashReporter ("Tune quit unexpectedly" window)
 src/ui/design/          Theme (palette, metrics), Fonts, Icons, TuneLookAndFeel
-src/ui/controls/        IconButton, ValueField, Knob, Fader, LevelMeter, ReadoutBubble, SearchField
+src/ui/controls/        IconButton, ValueField, Knob, Fader, LevelMeter, ReadoutBubble, SearchField, ColourMenu
 src/ui/shell/           TransportBar, PatternSelector, StatusBar, Workspace (the panes, detachable), Playlist,
                         ChannelList (the channel rack), PianoRoll, EditorCommands, Inspector, BrowserPanel
                         (PluginBrowser + SampleBrowser), Mixer
@@ -239,9 +239,43 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
   piano roll had focus last (`ui::EditorCommands`).
 - Piano roll tools (`PianoRoll::Tool`) and ghost notes are remembered in settings
   (`tune.pianoRoll.tool`, `tune.pianoRoll.ghostNotes`). Tool shortcuts are Alt+number because
-  plain letters belong to the typing keyboard. Full screen (`switchPianoRollFullScreen`) hides
-  the browser, inspector and other panes (`Workspace::setMaximised`) and fills the screen;
-  showing or hiding a pane, or detaching the piano roll, leaves it first.
+  plain letters belong to the typing keyboard.
+- Full screen (`MainComponent::switchFullScreen (pane)`, any of the four panes): hides the
+  browser, inspector and other panes (`Workspace::setMaximised`) and fills the screen; a
+  detached pane's own window goes full screen instead. Another pane's full screen takes its
+  place, and `showPianoRoll`/`showChannelRack` (double-clicking a clip) swap it over. Showing
+  or hiding a pane, or detaching one, leaves full screen first.
+- Channel order is the Edit's track order: `Project::moveChannels` (Alt+Up/Down, a selected
+  block moves together) and `moveChannelsTo` (drag) use `Edit::moveTrack`, so it's undoable.
+- Channel selection: `selectedChannelID` (the current one: keyboard, piano roll) plus
+  `alsoSelectedChannels`; instrument channels only. Fill/clear, move, group and route act on
+  all of them. Selecting a channel moves the mixer cursor to its insert;
+  `getMixerCursor()` is the insert last selected (kept after a channel is selected), the
+  target of Ctrl+Alt+L. So: select channels, then the insert, then route.
+- Channel groups (FL's filter groups): `TUNE/GROUPS/GROUP` (id, name; `nextId`), a track's
+  group is its `tuneGroup` property (undoable). The shown group is a member saved as
+  `TUNE/shownGroup` at save time, like the current pattern, so filtering isn't an edit; new
+  channels join the shown group. The rack (`isShownInRack`) and Up/Down selection follow it.
+- Auto-route (`routeChannelsToOwnInserts`): free inserts (nothing routed, no effects) first,
+  then new ones; channels already alone on an insert are skipped. `getChannelsRoutedTo`
+  counts audio tracks too. A channel's own insert (alone on it, same colour) follows the
+  channel's colour (`setChannelColour`).
+- Playlist clip previews (`Playlist::Grid::previewFor`): cached per pattern, cleared on note,
+  pattern, structure, transport or look-and-feel changes. A channel whose notes share one
+  pitch is a hit row (bottom of the clip when melodic notes exist); other notes are a mini
+  piano roll scaled to the clip. Notes wear their channel's colour; repeats outside the
+  visible clip are culled.
+- Playlist double-click: a pattern clip opens the piano roll when one channel has notes in
+  it, else the channel rack; an audio clip opens its clip menu; empty space places the
+  current pattern (the first click already did, as in FL) without opening it.
+- Popup menus use `PopupMenu::Item` + action: `addItem (String)` leaves item ID -1/0, which
+  JUCE treats as a separator/dismiss (that was the v0.7 channel colour bug). Colour pickers
+  are `ui::makeColourMenu` (ColourMenu.h).
+- Testing live on the Windows dev PC: computer-use often drops modifiers (Ctrl/Shift on
+  clicks, Alt on keys), and injected right-clicks can close menus early. If a UI step fails
+  only because of the test environment, cover the logic with an engine test and put the
+  step on the Mac checklist instead of debugging it. PowerShell `keybd_event`/`mouse_event`
+  delivers real modifiers (physical pixels ≈ screenshot × 1.32 at the 0.6-scale frame).
 - App icon: `resources/AppIcon.svg` is the only source. `juce_add_gui_app(ICON_BIG ...)` makes
   the Mac .icns and the Windows .ico from it at build time, and the About window draws it
   from binary data. Keep it to what JUCE's SVG parser reads (paths, gradients, opacity).
@@ -342,7 +376,14 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | Clone pattern | Ctrl+Shift+C |
 | Rename pattern | Shift+F2 |
 | Delete pattern | Ctrl+Shift+Delete |
-| Previous / next pattern | Numpad - / Numpad + or Alt+Up / Alt+Down (or scroll over the pattern selector) |
+| Previous / next pattern | Numpad - / Numpad + or Alt+Page Up / Alt+Page Down (or scroll over the pattern selector) |
+| Selected channels: fill each 2 / 4 / 8 steps, clear steps | Ctrl+Alt+2 / 4 / 8, Ctrl+Alt+Backspace |
+| Move selected channels up / down | Alt+Up / Alt+Down (or drag rows) |
+| Select more channels / a range | Ctrl+click / Shift+click |
+| Group selected channels / show next group | Ctrl+Shift+G / Ctrl+Alt+G |
+| Route selected channels to the selected insert | Ctrl+Alt+L |
+| Route each channel (or the selected ones) to its own insert | Alt+Shift+L |
+| Full screen playlist / channel rack / piano roll / mixer | Ctrl+Shift+F5 / F6 / F7 (or Ctrl+Shift+F) / F9 |
 | Playlist / Channel rack / Piano roll (show, hide) | F5 / F6 / F7 |
 | Detach (or re-attach) playlist / channel rack / piano roll | Shift+F5 / Shift+F6 / Shift+F7 |
 | Playlist or piano roll (last used): select all, cut, copy, paste | Ctrl+A, Ctrl+X, Ctrl+C, Ctrl+V |
@@ -350,7 +391,7 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | Playlist: deselect | Escape |
 | Piano roll: transpose (octave), nudge, deselect | Up/Down (Shift), Left/Right, Escape |
 | Piano roll tools: draw, paint, delete, select, slice | Alt+1 … Alt+5 |
-| Piano roll ghost notes / full screen | Alt+G / Ctrl+Shift+F |
+| Piano roll ghost notes | Alt+G |
 | Clone channel | Alt+C |
 | Mixer (show, hide) / detach | F9 / Shift+F9 |
 | Add insert / Delete selected insert | Ctrl+Shift+I / Alt+Delete |

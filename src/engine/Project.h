@@ -116,6 +116,31 @@ public:
     void removeChannel (te::AudioTrack&);
     void renameChannel (te::AudioTrack&, const juce::String&);
     void setChannelColour (te::AudioTrack&, juce::Colour);
+    /// Moves channels one place up (delta -1) or down (+1) in the rack, each past the next
+    /// unselected channel (FL's Alt+Up/Down). False if none could move. Undoable.
+    bool moveChannels (const juce::Array<te::AudioTrack*>&, int delta);
+    /// Moves channels (keeping their order) to just before the channel at insertIndex in
+    /// getChannels(), or to the end for getChannels().size(). Undoable.
+    void moveChannelsTo (const juce::Array<te::AudioTrack*>&, int insertIndex);
+
+    /** Channel groups (FL's filter groups): named groups a channel (or audio track) can
+        belong to, one each; the rack shows all channels or one group. Groups and membership
+        are undoable and saved; which group is shown is saved but isn't an edit. */
+    juce::Array<int> getChannelGroups() const;
+    juce::String getChannelGroupName (int group) const;
+    /// Adds a group ("Group N" for an empty name); returns its id.
+    int addChannelGroup (const juce::String& name);
+    void renameChannelGroup (int group, const juce::String& name);
+    /// Removes a group; its channels stay, in no group. Shows all channels if it was shown.
+    void removeChannelGroup (int group);
+    /// A track's group, 0 for none.
+    int getChannelGroup (const te::AudioTrack&) const;
+    void setChannelGroup (te::AudioTrack&, int groupOrZero);
+    /// The group the rack shows, 0 for all channels.
+    int getShownChannelGroup() const;
+    void setShownChannelGroup (int groupOrZero);
+    /// Whether the rack shows this track with the current group.
+    bool isShownInRack (const te::AudioTrack&) const;
     /// The colours new channels and patterns cycle through (also offered in colour menus).
     static juce::Array<juce::Colour> getChannelPalette();
 
@@ -162,6 +187,14 @@ public:
     te::AudioTrack* getChannelInsert (te::AudioTrack& channel) const;
     void setChannelInsert (te::AudioTrack& channel, te::AudioTrack* insertOrNullForMaster);
     juce::Array<te::AudioTrack*> getChannelsRoutedTo (te::AudioTrack& insert) const;
+    /** FL's "route to free mixer tracks": gives each channel an insert of its own, named and
+        coloured after it. Free inserts (nothing routed in, no effects) are used first, in
+        order, then new ones are added. A channel already alone on an insert keeps it.
+        Returns how many channels were routed; error says if the mixer ran out. */
+    int routeChannelsToOwnInserts (const juce::Array<te::AudioTrack*>&, juce::String& error);
+    /// The insert last picked in the mixer (null for the master), even after a channel has
+    /// been selected since: what Route Selected Channels routes to (FL's Ctrl+L).
+    te::AudioTrack* getMixerCursor() const;
 
     /// Sends between inserts. A send can't go to itself or make a loop.
     bool canSend (te::AudioTrack& from, te::AudioTrack& to) const;
@@ -193,6 +226,18 @@ public:
     /// The channel that live MIDI (computer keyboard, controllers) plays. Not undoable.
     te::AudioTrack* getSelectedChannel() const;
     void setSelectedChannel (te::AudioTrack*);
+    /// The channels selected in the rack (the selected channel and any added with Ctrl/Cmd- or
+    /// Shift-click), in rack order. Commands that act on channels (fill steps, routing) use
+    /// these. Selecting one channel with setSelectedChannel ends the others. Not undoable.
+    juce::Array<te::AudioTrack*> getSelectedChannels() const;
+    bool isChannelSelected (const te::AudioTrack&) const;
+    /// Ctrl/Cmd-click: adds the channel to the selection (and makes it the selected channel),
+    /// or takes it out (unless it's the only one).
+    void toggleChannelSelected (te::AudioTrack&);
+    /// Shift-click: selects every channel from the selected one to this one.
+    void selectChannelsTo (te::AudioTrack&);
+    /// Makes a channel in the selection the selected channel, keeping the selection.
+    void makeSelectedChannelCurrent (te::AudioTrack&);
 
     /// What the inspector shows: the selected channel, or a mixer track picked in the mixer
     /// (an insert or the master), or an audio track picked in the channel rack. Selecting
@@ -271,6 +316,10 @@ public:
     /// Turns a step on (adds a step-long note at defaultStepNote) or off (removes the notes
     /// starting on it). Undoable; begin an undo step first.
     void setStep (te::AudioTrack&, int step, bool on);
+    /// FL's Fill each N steps: the channel's notes in the current pattern become a step every
+    /// `every` steps from the first (replacing what was there); 0 clears them (Clear steps).
+    /// Undoable; begin an undo step first.
+    void fillSteps (te::AudioTrack&, int every);
 
     /// Edits a channel's notes in the current pattern: makes its clip if needed, then calls fn
     /// with the notes (in beats from the pattern start) and the undo manager to pass to every
@@ -478,6 +527,9 @@ private:
     };
     SongEndWatcher songEndWatcher { *this };
     te::EditItemID selectedChannelID;
+    juce::Array<te::EditItemID> alsoSelectedChannels;   // the rest of a multiple selection
+    int shownChannelGroup = 0;                           // saved as TUNE/shownGroup
+    juce::ValueTree findChannelGroup (int group) const;
     te::EditItemID selectedMixerTrackID;   // the master: invalid ID with mixerSelected
     te::EditItemID selectedAudioTrackID;   // valid while an audio track is the selection
 

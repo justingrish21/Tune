@@ -25,15 +25,23 @@ FL Studio-style workflow and a clean, Apple-like design.
 - Patterns: as many as you like; new, clone, rename, colour, delete, switch while playing.
   The current pattern loops.
 - Channel rack: a sixteenth-note step sequencer per channel; channels with piano-roll notes
-  show them in miniature.
+  show them in miniature. Select several channels (Ctrl/Shift-click), fill each 2, 4 or 8
+  steps or clear them, drag channels (or Alt+Up/Down) to reorder, and sort them into
+  groups (Drums, Melody...) with a picker at the top to show one group or all.
 - Piano roll: FL's draw, paint, delete, select and slice tools; move and resize notes,
   velocity lane, snap, zoom, transpose, nudge, cut/copy/paste, duplicate into the next bar,
   quantize, ghost notes from the other channels, full screen; the keys play the channel.
 - Playlist: place patterns on lanes, move, lengthen (a clip repeats its pattern), delete,
   select, cut/copy/paste, duplicate, quantize, snap, zoom; click the ruler to play the song
-  from there. Clips show their pattern's notes and follow every edit.
+  from there. Clips show their pattern FL-style (drum hits and a mini piano roll in the
+  channels' colours, the name on a header strip) and follow every edit. Double-click a
+  pattern clip to edit it, an audio clip for its settings, empty space to place the pattern.
 - Mixer (F9): a master and up to 32 inserts, each with a fader, pan, mute, solo, stereo meter,
-  ten effect slots and post-fader sends; route channels to inserts from the rack.
+  ten effect slots and post-fader sends; route channels to inserts from the rack, route the
+  selected channels to the selected insert (Ctrl+Alt+L), or give every channel an insert
+  of its own named and coloured after it (Alt+Shift+L).
+- Full screen for any pane: the playlist, channel rack, piano roll or mixer (button on the
+  pane, or Ctrl+Shift+F5/F6/F7/F9).
 - Built-in effects with Tune's own windows: Channel EQ (drag the bands on the curve),
   Compressor (with sidechain from another channel), Limiter, Reverb, Delay (ping-pong) and
   Filter (low- or high-pass).

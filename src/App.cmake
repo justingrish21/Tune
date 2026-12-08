@@ -47,6 +47,7 @@ target_sources(Tune PRIVATE
     ui/controls/LevelMeter.h        ui/controls/LevelMeter.cpp
     ui/controls/ReadoutBubble.h     ui/controls/ReadoutBubble.cpp
     ui/controls/SearchField.h       ui/controls/SearchField.cpp
+    ui/controls/ColourMenu.h        ui/controls/ColourMenu.cpp
 
     ui/shell/TransportBar.h         ui/shell/TransportBar.cpp
     ui/shell/StatusBar.h            ui/shell/StatusBar.cpp

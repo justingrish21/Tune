@@ -30,6 +30,10 @@ public:
     /// Starts renaming the selected insert (if an insert is selected and shown).
     void startRenamingSelected();
 
+    /// The full-screen button (the main window does the work) and its state.
+    std::function<void()> onFullScreenClicked;
+    void setFullScreenShown (bool);
+
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
@@ -44,6 +48,8 @@ private:
     juce::Component content;
     juce::OwnedArray<Strip> strips;         // the master first, then the inserts
     IconButton addButton { "plus", "Add an insert" };
+    IconButton fullScreenButton { "maximize-2", "Full screen mixer (Ctrl+Shift+F9)" };
+    static constexpr int toolColumnWidth = 44;
     juce::Array<te::EditItemID> shownInserts;
 
     void attach();

@@ -448,6 +448,26 @@ void Project::setStep (te::AudioTrack& track, int step, bool on)
     }
 }
 
+void Project::fillSteps (te::AudioTrack& track, int every)
+{
+    const auto id = getCurrentPattern();
+    auto* clip = every > 0 ? getOrCreatePatternClip (track, id) : getPatternClip (track);
+
+    if (clip == nullptr)
+        return;
+
+    auto* um = &edit->getUndoManager();
+    auto& sequence = clip->getSequence();
+    sequence.removeAllNotes (um);
+
+    if (every > 0)
+        for (int step = 0; step < getPatternSteps(); step += every)
+            sequence.addNote (defaultStepNote, te::BeatPosition::fromBeats (step * getStepLength().inBeats()),
+                              getStepLength(), defaultStepVelocity, 0, um);
+
+    propagatePatternNotes (track, id);
+}
+
 void Project::editPatternNotes (te::AudioTrack& track, const std::function<void (te::MidiList&, juce::UndoManager&)>& fn)
 {
     const auto id = getCurrentPattern();

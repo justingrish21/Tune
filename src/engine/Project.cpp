@@ -121,6 +121,7 @@ void Project::initialiseTuneState()
     tuneState = edit->state.getOrCreateChildWithName (ids::TUNE, nullptr);
     initialisePatterns();
     initialisePlaylist();
+    shownChannelGroup = tuneState[ids::shownGroup];
     tuneState.setProperty (ids::version, 3, nullptr);
 
     if (! tuneState.hasProperty (ids::songLoop))
@@ -198,6 +199,7 @@ void Project::storeCurrentPattern()
     const juce::ScopedValueSetter<bool> svs (ignoreTreeChanges, true);
     patternsState.setProperty (ids::current, getCurrentPattern(), nullptr);
     playlistState.setProperty (ids::playMode, playMode == PlayMode::song ? "song" : "pattern", nullptr);
+    tuneState.setProperty (ids::shownGroup, getShownChannelGroup(), nullptr);
 }
 
 void Project::flushPluginState()
@@ -411,6 +413,7 @@ te::AudioTrack* Project::addInstrumentChannel (const juce::PluginDescription& de
     }
 
     track->setName (uniqueChannelName (desc.name));
+    setChannelGroup (*track, getShownChannelGroup());   // a channel added while a group is shown joins it (FL)
     track->setColour (channelColours[existing.size() % juce::numElementsInArray (channelColours)]);
     track->pluginList.insertPlugin (plugin, 0, nullptr);
 
@@ -442,6 +445,7 @@ te::AudioTrack* Project::addSamplerChannel (const juce::File& sample, juce::Stri
     }
 
     track->setName (uniqueChannelName (sample.getFileNameWithoutExtension()));
+    setChannelGroup (*track, getShownChannelGroup());   // a channel added while a group is shown joins it (FL)
     track->setColour (channelColours[existing.size() % juce::numElementsInArray (channelColours)]);
     track->pluginList.insertPlugin (plugin, 0, nullptr);
 
@@ -550,7 +554,200 @@ void Project::renameChannel (te::AudioTrack& track, const juce::String& newName)
 
 void Project::setChannelColour (te::AudioTrack& track, juce::Colour c)
 {
+    // A channel's own insert (only this channel plays into it, and it wears the channel's
+    // colour, as Route to New Insert makes it) keeps matching it.
+    if (! isInsert (track))
+        if (auto* insert = getChannelInsert (track))
+            if (insert->getColour() == track.getColour() && getChannelsRoutedTo (*insert).size() == 1)
+                insert->setColour (c);
+
     track.setColour (c);
+}
+
+bool Project::moveChannels (const juce::Array<te::AudioTrack*>& tracks, int delta)
+{
+    // Each selected channel swaps with the unselected one next to it, so a block of
+    // selected channels moves together and one already at the edge stays put.
+    auto channels = getChannels();
+    bool moved = false;
+
+    auto swapWith = [&] (int i, int j)
+    {
+        edit->moveTrack (channels[i], te::TrackInsertPoint (*channels[j], j < i));
+        channels.swap (i, j);
+        moved = true;
+    };
+
+    if (delta < 0)
+    {
+        for (int i = 1; i < channels.size(); ++i)
+            if (tracks.contains (channels[i]) && ! tracks.contains (channels[i - 1]))
+                swapWith (i, i - 1);
+    }
+    else if (delta > 0)
+    {
+        for (int i = channels.size() - 2; i >= 0; --i)
+            if (tracks.contains (channels[i]) && ! tracks.contains (channels[i + 1]))
+                swapWith (i, i + 1);
+    }
+
+    return moved;
+}
+
+void Project::moveChannelsTo (const juce::Array<te::AudioTrack*>& tracks, int insertIndex)
+{
+    const auto channels = getChannels();
+    juce::Array<te::AudioTrack*> moving;
+
+    for (auto* t : channels)
+        if (tracks.contains (t))
+            moving.add (t);
+
+    // The first channel staying put at or after the insert point: the moved ones go before it.
+    te::AudioTrack* anchor = nullptr;
+
+    for (int i = juce::jmax (0, insertIndex); i < channels.size() && anchor == nullptr; ++i)
+        if (! moving.contains (channels[i]))
+            anchor = channels[i];
+
+    if (anchor != nullptr)
+    {
+        for (auto* t : moving)
+            edit->moveTrack (t, te::TrackInsertPoint (*anchor, true));
+        return;
+    }
+
+    // At the end: after the last channel that stays.
+    te::AudioTrack* last = nullptr;
+
+    for (auto* t : channels)
+        if (! moving.contains (t))
+            last = t;
+
+    if (last == nullptr)
+        return;
+
+    for (auto* t : moving)
+    {
+        edit->moveTrack (t, te::TrackInsertPoint (*last, false));
+        last = t;
+    }
+}
+
+//==============================================================================
+juce::ValueTree Project::findChannelGroup (int group) const
+{
+    if (group <= 0)
+        return {};
+
+    return tuneState.getChildWithName (ids::GROUPS).getChildWithProperty (ids::id, group);
+}
+
+juce::Array<int> Project::getChannelGroups() const
+{
+    juce::Array<int> result;
+
+    for (auto g : tuneState.getChildWithName (ids::GROUPS))
+        if (g.hasType (ids::GROUP))
+            result.add ((int) g[ids::id]);
+
+    return result;
+}
+
+juce::String Project::getChannelGroupName (int group) const
+{
+    return findChannelGroup (group)[ids::name].toString();
+}
+
+int Project::addChannelGroup (const juce::String& name)
+{
+    auto* um = &edit->getUndoManager();
+    auto groups = tuneState.getChildWithName (ids::GROUPS);
+
+    if (! groups.isValid())
+    {
+        groups = juce::ValueTree (ids::GROUPS);
+        groups.setProperty (ids::nextId, 1, nullptr);
+        tuneState.appendChild (groups, um);
+    }
+
+    const int id = juce::jmax (1, (int) groups[ids::nextId]);
+    groups.setProperty (ids::nextId, id + 1, um);
+
+    juce::ValueTree g (ids::GROUP);
+    g.setProperty (ids::id, id, nullptr);
+    g.setProperty (ids::name, name.trim().isNotEmpty() ? name.trim() : "Group " + juce::String (groups.getNumChildren() + 1), nullptr);
+    groups.appendChild (g, um);
+    return id;
+}
+
+void Project::renameChannelGroup (int group, const juce::String& name)
+{
+    auto g = findChannelGroup (group);
+    const auto trimmed = name.trim();
+
+    if (g.isValid() && trimmed.isNotEmpty() && trimmed != g[ids::name].toString())
+        g.setProperty (ids::name, trimmed, &edit->getUndoManager());
+}
+
+void Project::removeChannelGroup (int group)
+{
+    auto g = findChannelGroup (group);
+
+    if (! g.isValid())
+        return;
+
+    auto* um = &edit->getUndoManager();
+
+    for (auto* t : te::getAudioTracks (*edit))
+        if (getChannelGroup (*t) == group)
+            t->state.removeProperty (ids::tuneGroup, um);
+
+    g.getParent().removeChild (g, um);
+
+    if (shownChannelGroup == group)
+        setShownChannelGroup (0);
+}
+
+int Project::getChannelGroup (const te::AudioTrack& t) const
+{
+    const int group = t.state[ids::tuneGroup];
+    return findChannelGroup (group).isValid() ? group : 0;
+}
+
+void Project::setChannelGroup (te::AudioTrack& t, int group)
+{
+    if (group != 0 && ! findChannelGroup (group).isValid())
+        return;
+
+    if (group == 0)
+        t.state.removeProperty (ids::tuneGroup, &edit->getUndoManager());
+    else if ((int) t.state[ids::tuneGroup] != group)
+        t.state.setProperty (ids::tuneGroup, group, &edit->getUndoManager());
+}
+
+int Project::getShownChannelGroup() const
+{
+    return findChannelGroup (shownChannelGroup).isValid() ? shownChannelGroup : 0;
+}
+
+void Project::setShownChannelGroup (int group)
+{
+    if (group != 0 && ! findChannelGroup (group).isValid())
+        group = 0;
+
+    if (group != shownChannelGroup)
+    {
+        shownChannelGroup = group;
+        structureDirty = true;
+        triggerAsyncUpdate();
+    }
+}
+
+bool Project::isShownInRack (const te::AudioTrack& t) const
+{
+    const auto shown = getShownChannelGroup();
+    return shown == 0 || getChannelGroup (t) == shown;
 }
 
 float Project::getChannelVolumeDb (te::AudioTrack& track) const
@@ -703,14 +900,92 @@ void Project::setSelectedChannel (te::AudioTrack* track)
 {
     auto newID = track != nullptr ? track->itemID : te::EditItemID();
 
-    if (newID != selectedChannelID || mixerSelected || selectedAudioTrackID.isValid())
+    if (newID != selectedChannelID || mixerSelected || selectedAudioTrackID.isValid() || ! alsoSelectedChannels.isEmpty())
     {
         selectedChannelID = newID;
+        alsoSelectedChannels.clear();
         mixerSelected = false;
         selectedAudioTrackID = {};
         selectionDirty = true;
         triggerAsyncUpdate();
     }
+}
+
+juce::Array<te::AudioTrack*> Project::getSelectedChannels() const
+{
+    juce::Array<te::AudioTrack*> result;
+
+    for (auto* t : getChannels())
+        if (isChannelSelected (*t))
+            result.add (t);
+
+    return result;
+}
+
+bool Project::isChannelSelected (const te::AudioTrack& t) const
+{
+    return t.itemID == selectedChannelID || alsoSelectedChannels.contains (t.itemID);
+}
+
+void Project::toggleChannelSelected (te::AudioTrack& track)
+{
+    if (! isChannelSelected (track))
+    {
+        // Added: it becomes the selected channel, the old one stays in the selection.
+        const auto previous = selectedChannelID;
+        auto others = alsoSelectedChannels;
+
+        if (previous.isValid() && getSelectedChannel() != nullptr && ! others.contains (previous))
+            others.add (previous);
+
+        setSelectedChannel (&track);
+        alsoSelectedChannels = others;
+    }
+    else if (! alsoSelectedChannels.isEmpty())
+    {
+        // Taken out; if it was the selected channel, another selected one takes its place.
+        alsoSelectedChannels.removeFirstMatchingValue (track.itemID);
+
+        if (track.itemID == selectedChannelID)
+            selectedChannelID = alsoSelectedChannels.removeAndReturn (0);
+    }
+
+    selectionDirty = true;
+    triggerAsyncUpdate();
+}
+
+void Project::makeSelectedChannelCurrent (te::AudioTrack& track)
+{
+    if (! alsoSelectedChannels.contains (track.itemID))
+        return;
+
+    alsoSelectedChannels.removeFirstMatchingValue (track.itemID);
+    alsoSelectedChannels.add (selectedChannelID);
+    selectedChannelID = track.itemID;
+    selectionDirty = true;
+    triggerAsyncUpdate();
+}
+
+void Project::selectChannelsTo (te::AudioTrack& track)
+{
+    const auto channels = getChannels();
+    const int from = channels.indexOf (getSelectedChannel()), to = channels.indexOf (&track);
+
+    if (from < 0 || to < 0)
+    {
+        setSelectedChannel (&track);
+        return;
+    }
+
+    juce::Array<te::EditItemID> range;
+    for (int i = juce::jmin (from, to); i <= juce::jmax (from, to); ++i)
+        if (i != to)
+            range.add (channels[i]->itemID);
+
+    setSelectedChannel (&track);
+    alsoSelectedChannels = range;
+    selectionDirty = true;
+    triggerAsyncUpdate();
 }
 
 te::LevelMeasurer* Project::getMasterMeter() const
@@ -807,7 +1082,7 @@ void Project::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Ident
         playlistDirty = transportDirty = true;
     }
     else if (property == te::IDs::name || property == te::IDs::colour || property == te::IDs::mute
-              || property == te::IDs::solo || property == te::IDs::enabled)
+              || property == te::IDs::solo || property == te::IDs::enabled || property == ids::tuneGroup)
     {
         structureDirty = true;
     }

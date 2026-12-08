@@ -3,6 +3,7 @@
 #include "app/Session.h"
 #include "app/AppActions.h"
 #include "EditorCommands.h"
+#include "ui/controls/IconButton.h"
 
 namespace tune::ui
 {
@@ -73,6 +74,16 @@ public:
     /// Asks for audio files and places them at the play position, one lane each.
     void importAudio();
 
+    /// Opens a pattern (FL's double-click on a pattern clip): in the piano roll when only one
+    /// channel has notes in it (that channel), otherwise in the channel rack.
+    void openPattern (int pattern);
+    /// Opens an audio clip's settings (its menu, at screenPos) and selects its audio track.
+    void openAudioClip (te::WaveAudioClip&, juce::Point<int> screenPos);
+
+    /// The full-screen button (the main window does the work) and its state.
+    std::function<void()> onFullScreenClicked;
+    void setFullScreenShown (bool);
+
     //==============================================================================
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -101,6 +112,7 @@ private:
     std::unique_ptr<LaneHeaders> laneHeaders;
     juce::ScrollBar hScroll { false }, vScroll { true };
     juce::ComboBox snapBox;
+    IconButton fullScreenButton { "maximize-2", "Full screen playlist (Ctrl+Shift+F5)" };
     juce::Rectangle<int> headerArea;
 
     double pixelsPerBeat = 24.0, viewBeat = 0.0;
@@ -157,6 +169,7 @@ private:
     void projectPlaylistChanged() override;
     void projectPatternsChanged() override;
     void projectNotesChanged() override;
+    void projectStructureChanged() override;
     void projectTransportSettingsChanged() override;
 
     double lastPlayBeat = -1.0;

@@ -1,4 +1,5 @@
 #include "PatternSelector.h"
+#include "ui/controls/ColourMenu.h"
 #include "app/CommandIDs.h"
 #include "ui/design/Theme.h"
 #include "ui/design/Fonts.h"
@@ -36,33 +37,16 @@ void PatternSelector::sessionProjectChanged()
 
 juce::PopupMenu PatternSelector::makeColourMenu (Project& p)
 {
-    juce::PopupMenu menu;
     const auto id = p.getCurrentPattern();
 
-    for (auto col : Project::getChannelPalette())
+    return ui::makeColourMenu (p.getPatternColour (id), [proj = juce::WeakReference<Project> (&p), id] (juce::Colour col)
     {
-        juce::PopupMenu::Item item;
-        item.text = "     ";
-        item.isTicked = p.getPatternColour (id) == col;
-        item.action = [proj = juce::WeakReference<Project> (&p), id, col]
+        if (proj != nullptr) // the Mac menu bar runs this later; the project may be gone
         {
-            if (proj != nullptr) // the Mac menu bar runs this later; the project may be gone
-            {
-                proj->beginUndoStep();
-                proj->setPatternColour (id, col);
-            }
-        };
-
-        auto swatch = std::make_unique<juce::DrawablePath>();
-        juce::Path path;
-        path.addRoundedRectangle (0.0f, 0.0f, 14.0f, 14.0f, 3.0f);
-        swatch->setPath (path);
-        swatch->setFill (col);
-        item.image = std::move (swatch);
-        menu.addItem (std::move (item));
-    }
-
-    return menu;
+            proj->beginUndoStep();
+            proj->setPatternColour (id, col);
+        }
+    });
 }
 
 void PatternSelector::showMenu()

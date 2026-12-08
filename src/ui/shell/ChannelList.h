@@ -28,6 +28,12 @@ public:
 
     /// Starts editing the selected channel's name (F2).
     void startRenamingSelected();
+    /// Starts editing the shown channel group's name (after Group Selected Channels).
+    void startRenamingGroup();
+
+    /// The full-screen button (the main window does the work) and its state.
+    std::function<void()> onFullScreenClicked;
+    void setFullScreenShown (bool);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -57,6 +63,21 @@ private:
     juce::Viewport viewport;
     juce::Component rowHolder;
     IconButton addButton { "plus", "Add an instrument channel", IconButton::Style::accent };
+    IconButton fullScreenButton { "maximize-2", "Full screen channel rack (Ctrl+Shift+F6)" };
+
+    // Channel groups: the header's picker (All or one group) and its rename box.
+    class GroupPicker;
+    std::unique_ptr<GroupPicker> groupPicker;
+    juce::TextEditor groupNameEditor;
+    void showGroupMenu();
+    void finishRenamingGroup (bool keep);
+
+    // Dragging rows to reorder channels.
+    bool reordering = false;
+    int reorderIndex = -1;   // insertion point among the shown channel rows
+    juce::Array<te::AudioTrack*> shownChannels() const;
+    void dragRows (const juce::MouseEvent& inThis);
+    void dropRows (te::AudioTrack& dragged);
 
     bool dropping = false;
     te::EditItemID dropChannel;   // invalid: a new channel
@@ -67,6 +88,7 @@ private:
 
     void rebuild();
     void layoutRows();
+    void layoutHeader();
     void scrollToSelected();
     void attach();
 

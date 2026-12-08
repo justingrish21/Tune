@@ -65,6 +65,7 @@ public:
     void showPluginManager() override;
     void startRenamingSelectedChannel() override;
     void showPianoRoll() override;
+    void showChannelRack() override;
     void flash (const juce::String&) override;
     void runCommand (int commandID) override    { commandManager.invokeDirectly (commandID, true); }
 
@@ -108,8 +109,11 @@ private:
     void showInstrumentWindow();
     void togglePane (juce::Component&);
     void toggleDetached (juce::Component&);
-    void switchPianoRollFullScreen();
-    bool pianoRollFullScreen = false;
+    void switchFullScreen (juce::Component& pane);
+    void setFullScreenShown (juce::Component& pane, bool);
+    bool isFullScreen (const juce::Component& pane) const;
+    void routeChannelsToOwnInserts();
+    juce::Component* fullScreenPane = nullptr;   // the pane filling the main window, if any
     struct { bool browser = false, inspector = false, windowFullScreen = false; } stateBeforeFullScreen;
     void showExport();
     void updateWindowTitle();

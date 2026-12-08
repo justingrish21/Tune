@@ -48,4 +48,12 @@ namespace tune::ids
     /// On TUNE: the punch range, in song beats.
     inline const juce::Identifier selectionStart ("selectionStart");
     inline const juce::Identifier selectionEnd ("selectionEnd");
+
+    // Channel groups (FL's channel rack filter groups): TUNE/GROUPS/GROUP (id, name; nextId on
+    // GROUPS), a track's group is its tuneGroup (0 or absent: none). The group the rack shows
+    // is saved as shownGroup on TUNE at save time (choosing it isn't an edit).
+    inline const juce::Identifier GROUPS ("GROUPS");
+    inline const juce::Identifier GROUP ("GROUP");
+    inline const juce::Identifier tuneGroup ("tuneGroup");
+    inline const juce::Identifier shownGroup ("shownGroup");
 }
