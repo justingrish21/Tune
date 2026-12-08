@@ -7,6 +7,7 @@
 #include "ui/panels/PluginManager.h"
 #include "ui/panels/PluginWindow.h"
 #include "ui/panels/ExportPanel.h"
+#include "ui/panels/AboutPanel.h"
 
 namespace tune
 {
@@ -122,6 +123,7 @@ MainComponent::~MainComponent()
     exportWindow.reset();
     session.removeListener (this);
     audioSettingsWindow.reset();
+    aboutWindow.reset();
     pluginManagerWindow.reset();
 }
 
@@ -277,6 +279,20 @@ void MainComponent::showInstrumentWindow()
         if (auto* instrument = p.getInstrument (*track))
             if (! ui::TuneUIBehaviour::showEditor (*instrument))
                 flash (instrument->getName() + " didn't load, so it has no window.");
+}
+
+void MainComponent::showAbout()
+{
+    if (aboutWindow != nullptr)
+    {
+        aboutWindow->toFront (true);
+        return;
+    }
+
+    aboutWindow = std::make_unique<ui::PanelWindow> ("About Tune", std::make_unique<ui::AboutPanel>(),
+                                                     session.engine().getSettings(), "tune.window.about",
+                                                     juce::Point<int> (360, 290));
+    aboutWindow->onClose = [this] { aboutWindow.reset(); };
 }
 
 void MainComponent::showAudioSettings()
@@ -549,7 +565,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& ids)
                     pianoRollSlice, toggleGhostNotes,
                     zoomIn, zoomOut,
                     toggleBrowser, toggleInspector, findPlugin, commands::toggleAppearance,
-                    commands::showAudioSettings, commands::showPluginManager, scanForPlugins,
+                    commands::showAudioSettings, commands::showPluginManager, scanForPlugins, commands::showAbout,
                     toggleTypingKeyboard, octaveDown, octaveUp });
 }
 
@@ -822,6 +838,10 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.addDefaultKeypress ('d', cmd | shift);
             break;
 
+        case commands::showAbout:
+            info.setInfo ("About Tune", "Show Tune's version and credits", "Options", 0);
+            info.addDefaultKeypress (KP::F1Key, 0);
+            break;
         case commands::showAudioSettings:
             info.setInfo ("Audio & MIDI Settings...", "Choose the audio device and MIDI inputs", "Options", 0);
             info.addDefaultKeypress (KP::F10Key, 0);
@@ -963,6 +983,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case commands::toggleAppearance:      toggleAppearance(); break;
 
         case commands::showAudioSettings:     showAudioSettings(); break;
+        case commands::showAbout:             showAbout(); break;
         case commands::showPluginManager:     showPluginManager(); break;
         case scanForPlugins:
             session.engine().getPluginCatalog().startScan (false);
@@ -1109,6 +1130,10 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (&commandManager, toggleTypingKeyboard);
             m.addCommandItem (&commandManager, octaveDown);
             m.addCommandItem (&commandManager, octaveUp);
+           #if ! JUCE_MAC
+            m.addSeparator();
+            m.addCommandItem (&commandManager, commands::showAbout); // in the app menu on the Mac
+           #endif
             break;
         default:
             break;

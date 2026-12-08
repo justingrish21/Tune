@@ -33,6 +33,11 @@ int main (int argc, char* argv[])
                                                [] (auto& formats) { formats.addFormat (std::make_unique<tune::test::TestPluginFormat>()); }))
     {
         juce::MessageManager::getInstance()->runDispatchLoop();
+
+        // The helper normally ends with _Exit when the scanner lets it go; note it if not.
+        if (auto log = juce::SystemStats::getEnvironmentVariable ("TUNE_SCAN_HELPER_LOG", {}); log.isNotEmpty())
+            juce::File (log).appendText ("test helper: dispatch loop ended\n");
+
         return 0;
     }
 

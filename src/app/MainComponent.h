@@ -81,7 +81,7 @@ private:
     juce::MenuBarComponent menuBar { this };
    #endif
 
-    std::unique_ptr<ui::PanelWindow> audioSettingsWindow, pluginManagerWindow, exportWindow;
+    std::unique_ptr<ui::PanelWindow> audioSettingsWindow, pluginManagerWindow, exportWindow, aboutWindow;
 
     /// The editor the Edit menu works on: the one used last (playlist or piano roll).
     ui::EditorCommands* lastEditor = nullptr;
@@ -93,6 +93,7 @@ private:
     juce::String lastTitle;
 
     void showAudioSettings();
+    void showAbout();
     void setBrowserShown (bool);
     void setInspectorShown (bool);
     void toggleAppearance();

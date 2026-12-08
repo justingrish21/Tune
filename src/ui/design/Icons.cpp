@@ -77,4 +77,15 @@ bool exists (const juce::String& name)
     return cache().getPlain (name) != nullptr;
 }
 
+std::unique_ptr<juce::Drawable> createAppIcon()
+{
+    int size = 0;
+
+    if (auto* data = TuneBinaryData::getNamedResource ("AppIcon_svg", size))
+        return juce::Drawable::createFromSVGString (juce::String::fromUTF8 (data, size));
+
+    jassertfalse;
+    return {};
+}
+
 } // namespace tune::ui::icons

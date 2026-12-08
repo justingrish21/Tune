@@ -12,4 +12,7 @@ void draw (juce::Graphics&, const juce::String& name, juce::Rectangle<float> are
 
 bool exists (const juce::String& name);
 
+/// Tune's app icon (resources/AppIcon.svg), for the About window.
+std::unique_ptr<juce::Drawable> createAppIcon();
+
 } // namespace tune::ui::icons

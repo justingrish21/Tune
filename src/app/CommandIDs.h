@@ -82,6 +82,7 @@ enum : int
     toggleTypingKeyboard,
     octaveDown,
     octaveUp,
+    showAbout,
 };
 
 } // namespace tune::commands

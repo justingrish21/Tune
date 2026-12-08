@@ -37,7 +37,10 @@ public:
         setContentOwned (content, false);
 
        #if JUCE_MAC
-        juce::MenuBarModel::setMacMainMenu (content);
+        // About Tune goes at the top of the app menu, as on every Mac app.
+        juce::PopupMenu appMenu;
+        appMenu.addCommandItem (&cm, commands::showAbout);
+        juce::MenuBarModel::setMacMainMenu (content, &appMenu);
        #endif
 
         // Shortcuts and the typing keyboard work wherever focus is in the window.

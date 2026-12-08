@@ -31,6 +31,7 @@ CMakeLists.txt          top level: JUCE + Tracktion (submodule), options, Mac de
 cmake/                  Dependencies.cmake (ASIO SDK, Catch2), TuneDeps.cmake (tune_deps static lib)
 external/tracktion_engine   pinned submodule (develop, includes JUCE as its own submodule)
 resources/fonts, icons  Inter (OFL) and Lucide (ISC) - embedded as TuneBinaryData
+resources/AppIcon.svg   the app icon (source of the .icns/.ico)
 src/engine/             tune_core: no UI. TuneEngine, Project (+ ProjectPatterns, ProjectPlaylist, ProjectIDs), PluginCatalog,
                         PluginScanner (out-of-process scan helper), ProcessUtils, CrashLog, Autosave, LiveInput,
                         Music.h
@@ -40,7 +41,7 @@ src/ui/design/          Theme (palette, metrics), Fonts, Icons, TuneLookAndFeel
 src/ui/controls/        IconButton, ValueField, Knob, Fader, LevelMeter, ReadoutBubble, SearchField
 src/ui/shell/           TransportBar, PatternSelector, StatusBar, Workspace (the panes, detachable), Playlist,
                         ChannelList (the channel rack), PianoRoll, EditorCommands, Inspector, PluginBrowser
-src/ui/panels/          AudioSettings, PluginManager, PluginWindow (TuneUIBehaviour), PanelWindow, ExportPanel
+src/ui/panels/          AudioSettings, PluginManager, PluginWindow (TuneUIBehaviour), PanelWindow, ExportPanel, AboutPanel
 tests/                  Catch2 engine tests (link tune_core)
 ```
 
@@ -172,6 +173,9 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
   plain letters belong to the typing keyboard. Full screen (`switchPianoRollFullScreen`) hides
   the browser, inspector and other panes (`Workspace::setMaximised`) and fills the screen;
   showing or hiding a pane, or detaching the piano roll, leaves it first.
+- App icon: `resources/AppIcon.svg` is the only source. `juce_add_gui_app(ICON_BIG ...)` makes
+  the Mac .icns and the Windows .ico from it at build time, and the About window draws it
+  from binary data. Keep it to what JUCE's SVG parser reads (paths, gradients, opacity).
 - `Project::cloneChannel` copies the track state (plugins flushed first, so instrument and
   effect state come along) minus its clips, with new IDs, just below the original.
 - When testing with computer use on the dev PC, part of the screen can be covered by an
@@ -251,6 +255,7 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | Piano roll ghost notes / full screen | Alt+G / Ctrl+Shift+F |
 | Clone channel | Alt+C |
 | Quit | Cmd+Q on the Mac, Alt+F4 elsewhere (Ctrl+Q is Quantize) |
+| About Tune | F1 (app menu on the Mac, Options elsewhere) |
 | Playlist or piano roll zoom in / out | Ctrl+= / Ctrl+- (or Ctrl+scroll) |
 | Browser | Alt+F8 or Ctrl+Alt+B |
 | Inspector | Ctrl+Alt+I |

@@ -9,7 +9,7 @@ file(GLOB TUNE_ICON_FILES CONFIGURE_DEPENDS "${TUNE_RESOURCE_DIR}/icons/*.svg")
 juce_add_binary_data(tune_resources
     HEADER_NAME TuneBinaryData.h
     NAMESPACE TuneBinaryData
-    SOURCES ${TUNE_FONT_FILES} ${TUNE_ICON_FILES})
+    SOURCES ${TUNE_FONT_FILES} ${TUNE_ICON_FILES} "${TUNE_RESOURCE_DIR}/AppIcon.svg")
 set_target_properties(tune_resources PROPERTIES FOLDER "Tune")
 
 juce_add_gui_app(Tune
@@ -17,6 +17,8 @@ juce_add_gui_app(Tune
     COMPANY_NAME "Tune"
     BUNDLE_ID "com.justingrish.tune"
     VERSION "${PROJECT_VERSION}"
+    # The build makes the Mac .icns and the Windows .ico from this.
+    ICON_BIG "${TUNE_RESOURCE_DIR}/AppIcon.svg"
     # Recording arrives in phase 6; the usage text has to be in Info.plist before macOS
     # will let any app open an audio input.
     MICROPHONE_PERMISSION_ENABLED TRUE
@@ -61,6 +63,7 @@ target_sources(Tune PRIVATE
     ui/panels/PluginManager.h       ui/panels/PluginManager.cpp
     ui/panels/PluginWindow.h        ui/panels/PluginWindow.cpp
     ui/panels/PanelWindow.h         ui/panels/PanelWindow.cpp
+    ui/panels/AboutPanel.h          ui/panels/AboutPanel.cpp
     ui/panels/ExportPanel.h         ui/panels/ExportPanel.cpp)
 
 # Catching keys before plugin editors get them is platform code.

@@ -15,13 +15,15 @@ FL Studio-style workflow and a clean, Apple-like design.
 - Plugins: out-of-process VST3 scanning (AU too on the Mac), a searchable browser with
   favourites, a plugin manager (enable/disable, folders, blocked plugins).
 - Channels: add an instrument, then up to ten effects; volume, pan, mute, solo, meters,
-  rename, colour, drag to reorder effects, bypass, plugin windows, latency compensation.
+  rename, colour, clone (with the instrument's settings and effects), drag to reorder
+  effects, bypass, plugin windows, latency compensation.
 - Patterns: as many as you like; new, clone, rename, colour, delete, switch while playing.
   The current pattern loops.
 - Channel rack: a sixteenth-note step sequencer per channel; channels with piano-roll notes
   show them in miniature.
-- Piano roll: draw, move, resize, delete and select notes, velocity lane, snap, zoom,
-  transpose, nudge, cut/copy/paste, duplicate, quantize; the keys play the channel.
+- Piano roll: FL's draw, paint, delete, select and slice tools; move and resize notes,
+  velocity lane, snap, zoom, transpose, nudge, cut/copy/paste, duplicate into the next bar,
+  quantize, ghost notes from the other channels, full screen; the keys play the channel.
 - Playlist: place patterns on lanes, move, lengthen (a clip repeats its pattern), delete,
   select, cut/copy/paste, duplicate, quantize, snap, zoom; click the ruler to play the song
   from there. Clips show their pattern's notes and follow every edit.
@@ -36,7 +38,10 @@ FL Studio-style workflow and a clean, Apple-like design.
 
 - A plugin that crashes takes Tune down with it (plugins run inside Tune's process). Tune
   autosaves right after a plugin is added, so choose **Restore** on the next launch to get
-  your work back. A stack trace is written to `Crash.log` in Tune's settings folder.
+  your work back. On the next launch Tune also shows the crash report, with a button to
+  copy it; reports are kept in the `Crash Reports` folder in Tune's settings folder.
+  A plugin that crashes or hangs while being *scanned* only takes the scanner down: it is
+  blocked and the scan carries on.
 
 ## Download
 
