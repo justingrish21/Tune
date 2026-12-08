@@ -26,6 +26,12 @@ public:
     PluginWindowKeys (KeyHandler handleKey, WindowFilter isPluginWindow);
     ~PluginWindowKeys();
 
+    /// Makes sure Tune sees keys before the plugins do. On Windows, a JUCE-based plugin installs
+    /// its own key hook when its editor opens; hooks run newest first, and JUCE's doesn't pass
+    /// on the keys its editor uses, so Tune re-installs its hook whenever a plugin window is
+    /// activated. (Nothing to do on macOS.)
+    void moveToFront();
+
 private:
     KeyHandler handleKey;
     WindowFilter isPluginWindow;

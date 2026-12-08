@@ -35,9 +35,8 @@ public:
     /// here, so Tune's shortcuts (Space, Ctrl+S, ...) still work while a plugin is in front.
     std::function<bool (const juce::KeyPress&)> onUnusedKey;
 
-    /// Called when a plugin window stops being the active window (keys released after that
-    /// never reach Tune, so held typing-keyboard notes must be let go).
-    std::function<void()> onWindowDeactivated;
+    /// Called when a plugin window becomes the active window (true) or stops being it (false).
+    std::function<void (bool isActive)> onActiveWindowChanged;
 };
 
 } // namespace tune::ui

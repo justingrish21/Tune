@@ -12,16 +12,26 @@ struct PluginWindowKeys::Native
     {
         jassert (instance == nullptr);
         instance = this;
-        hook = SetWindowsHookExW (WH_GETMESSAGE, getMessageHook, nullptr, GetCurrentThreadId());
-        jassert (hook != nullptr);
+        install();
     }
 
     ~Native()
     {
-        if (hook != nullptr)
-            UnhookWindowsHookEx (hook);
-
+        uninstall();
         instance = nullptr;
+    }
+
+    void install()
+    {
+        uninstall();
+        hook = SetWindowsHookExW (WH_GETMESSAGE, getMessageHook, nullptr, GetCurrentThreadId());
+        jassert (hook != nullptr);
+    }
+
+    void uninstall()
+    {
+        if (hook != nullptr)
+            UnhookWindowsHookEx (std::exchange (hook, nullptr));
     }
 
 private:
@@ -104,5 +114,10 @@ PluginWindowKeys::PluginWindowKeys (KeyHandler h, WindowFilter f)
 }
 
 PluginWindowKeys::~PluginWindowKeys() = default;
+
+void PluginWindowKeys::moveToFront()
+{
+    native->install();
+}
 
 } // namespace tune

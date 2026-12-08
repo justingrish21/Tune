@@ -80,4 +80,6 @@ PluginWindowKeys::PluginWindowKeys (KeyHandler h, WindowFilter f)
 
 PluginWindowKeys::~PluginWindowKeys() = default;
 
+void PluginWindowKeys::moveToFront() {}
+
 } // namespace tune

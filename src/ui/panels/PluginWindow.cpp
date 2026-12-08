@@ -115,8 +115,8 @@ namespace
 
         void activeWindowStatusChanged() override
         {
-            if (! isActiveWindow() && behaviour.onWindowDeactivated != nullptr)
-                behaviour.onWindowDeactivated();
+            if (behaviour.onActiveWindowChanged != nullptr)
+                behaviour.onActiveWindowChanged (isActiveWindow());
         }
 
         float getDesktopScaleFactor() const override  { return 1.0f; }

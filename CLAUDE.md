@@ -107,7 +107,9 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 - Typing keyboard in plugin windows (FL-style): a plugin editor is a native view, so its keys
   never reach JUCE. `PluginWindowKeys` (`_mac.mm`: local NSEvent monitor; `_windows.cpp`:
   WH_GETMESSAGE hook) takes the piano keys typed into plugin windows before the plugin sees
-  them, unless Cmd/Ctrl/Alt is held or a native text field has focus. Text boxes a plugin draws
+  them, unless Cmd/Ctrl/Alt is held or a native text field has focus. On Windows a JUCE-based plugin
+  installs its own key hook when its editor opens, and hooks run newest first, so Tune
+  re-installs its hook each time a plugin window is activated (`PluginWindowKeys::moveToFront`). Text boxes a plugin draws
   itself can't be told apart, so with the typing keyboard on (Ctrl+T) their piano letters play
   notes, as in FL. Other keys the plugin passes on reach `PluginWindow::keyPressed`, which runs
   Tune's shortcut on the main window, so Space and friends work from a plugin window too.

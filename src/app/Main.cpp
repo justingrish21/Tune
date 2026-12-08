@@ -191,7 +191,13 @@ public:
 
         // Plugin windows: the typing keyboard still plays, and shortcuts still work.
         uiBehaviour->onUnusedKey = [this] (const juce::KeyPress& key) { return mainWindow->performShortcut (key); };
-        uiBehaviour->onWindowDeactivated = [this] { keyboard->releaseAll(); };
+        uiBehaviour->onActiveWindowChanged = [this] (bool isActive)
+        {
+            if (! isActive)
+                keyboard->releaseAll();             // key-ups after this never reach Tune
+            else if (pluginWindowKeys != nullptr)
+                pluginWindowKeys->moveToFront();    // ahead of any key hook the plugin installed
+        };
         pluginWindowKeys = std::make_unique<PluginWindowKeys> (
             [this] (juce::juce_wchar key, bool isDown) { return keyboard->handleKeyFromPluginWindow (key, isDown); },
             [] (juce::Component& window) { return ui::TuneUIBehaviour::isPluginWindow (window); });
@@ -206,7 +212,7 @@ public:
         if (uiBehaviour != nullptr)
         {
             uiBehaviour->onUnusedKey = nullptr;
-            uiBehaviour->onWindowDeactivated = nullptr;
+            uiBehaviour->onActiveWindowChanged = nullptr;
         }
 
         mainWindow.reset();
