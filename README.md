@@ -27,8 +27,18 @@ FL Studio-style workflow and a clean, Apple-like design.
 
 ## Download
 
-- **Windows:** build from source (below) for now.
-- **macOS (Intel, macOS 26 or later):** every push to `main` builds `Tune-macos-intel` in
+- **Releases:** [github.com/justingrish21/Tune/releases](https://github.com/justingrish21/Tune/releases)
+  has `Tune-windows-x64.zip` and `Tune-macos-intel.zip` for each version.
+- **Install or update on a Mac (Intel, macOS 26 or later)** in one step: paste this into
+  Terminal. It downloads the latest release, quits Tune if it's open (you're asked about
+  unsaved changes as usual), replaces /Applications/Tune.app, clears the quarantine flag and
+  opens the new version.
+
+  ```
+  curl -fsSL https://raw.githubusercontent.com/justingrish21/Tune/main/scripts/update-mac.sh | bash
+  ```
+
+- **macOS builds between releases:** every push to `main` builds `Tune-macos-intel` in
   GitHub Actions (open the latest green CI run, then **Artifacts**). It is ad-hoc signed,
   not notarised, so macOS blocks it the first time: unzip it, move Tune.app to
   Applications, then either run `xattr -dr com.apple.quarantine /Applications/Tune.app`

@@ -116,6 +116,9 @@ jobs:
       - name: Performance
         run: build/ci/tests/tune_tests "[perf]" --reporter console
 
+      - name: Check the Mac update script
+        run: bash -n scripts/update-mac.sh
+
       - name: Check binary and sign ad hoc
         run: |
           app=build/ci/src/Tune_artefacts/Release/Tune.app
