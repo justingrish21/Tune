@@ -355,3 +355,80 @@ TEST_CASE ("The playlist and play mode are saved with the project", "[playlist]"
     p->beginUndoStep();
     CHECK (p->addPlacement (p->getCurrentPattern(), 0, 0.0) > placementId);
 }
+
+TEST_CASE ("The song and a pattern export to WAV files", "[playlist][export]")
+{
+    auto p = Project::createNew (test::engine());
+    auto& track = addSynthChannel (*p);
+    test::TempFolder temp;
+
+    juce::String error;
+    Project::ExportOptions options;
+    options.file = temp.folder.getChildFile ("song.wav");
+    CHECK (p->exportAudio (options, [] (const juce::String&) {}, error) == nullptr); // nothing to render yet
+    CHECK (error.isNotEmpty());
+
+    p->beginUndoStep();
+    for (int s = 0; s < 16; s += 4)
+        p->setStep (track, s, true);
+    p->addPlacement (p->getCurrentPattern(), 0, 0.0);
+    p->addPlacement (p->getCurrentPattern(), 0, 4.0);
+    test::pumpMessages();
+
+    auto render = [&] (const Project::ExportOptions& o)
+    {
+        bool done = false;
+        juce::String result = "not finished";
+        error = {};
+        auto handle = p->exportAudio (o, [&] (const juce::String& e) { done = true; result = e; }, error);
+        INFO (error);
+        REQUIRE (handle != nullptr);
+
+        for (int i = 0; i < 600 && ! done; ++i)
+            test::pumpMessages (50);
+
+        REQUIRE (done);
+        INFO (result);
+        CHECK (result.isEmpty());
+    };
+
+    auto readBack = [] (const juce::File& f)
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (f));
+        REQUIRE (reader != nullptr);
+        juce::AudioBuffer<float> buffer ((int) reader->numChannels, (int) reader->lengthInSamples);
+        reader->read (&buffer, 0, (int) reader->lengthInSamples, 0, true, true);
+        return std::make_tuple (reader->sampleRate, (int) reader->bitsPerSample, buffer);
+    };
+
+    const auto bar = barSeconds (*p);
+
+    options.sampleRate = 44100.0;
+    options.bitDepth = 16;
+    render (options);
+    {
+        auto [rate, bits, audio] = readBack (options.file);
+        CHECK (rate == 44100.0);
+        CHECK (bits == 16);
+        CHECK (audio.getNumChannels() == 2);
+        const auto seconds = audio.getNumSamples() / rate;
+        CHECK (seconds >= 2 * bar - 0.01);
+        CHECK (seconds <= 2 * bar + 2.1);
+        CHECK (audio.getMagnitude (0, 0, audio.getNumSamples()) > 0.01f);
+    }
+
+    Project::ExportOptions patternOptions;
+    patternOptions.file = temp.folder.getChildFile ("pattern.wav");
+    patternOptions.wholeSong = false;
+    patternOptions.bitDepth = 32;
+    render (patternOptions);
+    {
+        auto [rate, bits, audio] = readBack (patternOptions.file);
+        CHECK (rate == 48000.0);
+        CHECK (bits == 32);
+        CHECK (audio.getNumSamples() / rate <= bar + 2.1);
+        CHECK (audio.getMagnitude (0, 0, audio.getNumSamples()) > 0.01f);
+    }
+}

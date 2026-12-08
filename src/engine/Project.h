@@ -252,6 +252,25 @@ public:
     juce::Array<te::Clip*> getSongClips() const;
     juce::Array<te::Clip*> getPatternClips (int patternId) const;
 
+    //==============================================================================
+    /// Renders the song (from the start to the end of the last placement's bar) or the
+    /// current pattern (once) to a WAV file, with up to two seconds of tail for reverbs and
+    /// releases. Playback stops while it runs.
+    struct ExportOptions
+    {
+        juce::File file;
+        bool wholeSong = true;
+        double sampleRate = 48000.0;
+        int bitDepth = 24;           // 16, 24 or 32 (float)
+    };
+
+    /// Starts rendering on a background thread. onFinished is called on the message thread
+    /// with an empty string on success, or what went wrong. Returns null (and sets error) if
+    /// there is nothing to render. Deleting the handle cancels the render.
+    std::shared_ptr<te::EditRenderer::Handle> exportAudio (const ExportOptions&,
+                                                          std::function<void (const juce::String& error)> onFinished,
+                                                          juce::String& error);
+
     /// Peak level meter on the master output.
     te::LevelMeasurer* getMasterMeter() const;
 

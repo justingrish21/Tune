@@ -40,6 +40,7 @@ private:
     juce::ApplicationCommandManager& commands;
 
     IconButton playButton { "play", "Play / Stop", IconButton::Style::filled };
+    IconButton loopButton { "repeat", "Loop Song" };
     IconButton metronomeButton { "metronome", "Metronome" };
     IconButton undoButton { "undo-2", "Undo" };
     IconButton redoButton { "redo-2", "Redo" };
@@ -52,9 +53,13 @@ private:
     LevelMeter masterMeter;
     PatternSelector patternSelector;
 
+    /// Pattern or song mode: two segments, like FL's PAT / SONG switch.
+    class ModeSwitch;
+    std::unique_ptr<ModeSwitch> modeSwitch;
+
     juce::String positionText, timeText;
     float cpu = 0.0f;
-    juce::Rectangle<int> positionArea, cpuArea, bpmCaption, sigCaption, loopCaption, patternCaption, sigSlash;
+    juce::Rectangle<int> positionArea, cpuArea, bpmCaption, sigCaption, loopCaption, patternCaption, modeCaption, sigSlash;
 
     void attach();
     void refreshFields();
@@ -66,6 +71,7 @@ private:
     void sessionProjectAboutToChange() override;
     void sessionProjectChanged() override;
     void projectTransportSettingsChanged() override     { refreshFields(); refreshButtons(); }
+    void projectPlaylistChanged() override              { refreshButtons(); }
     void timerCallback() override;
 
     // The playhead updates once per display refresh, in the same frame as the level meters.

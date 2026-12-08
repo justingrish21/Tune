@@ -7,12 +7,70 @@
 
 namespace tune::ui
 {
+//==============================================================================
+class TransportBar::ModeSwitch  : public juce::Component,
+                                 public juce::SettableTooltipClient
+{
+public:
+    explicit ModeSwitch (TransportBar& o) : owner (o)
+    {
+        setRepaintsOnMouseActivity (true);
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+
+    void refresh()
+    {
+        const bool nowSong = owner.session.project().getPlayMode() == Project::PlayMode::song;
+
+        if (nowSong != song)
+        {
+            song = nowSong;
+            repaint();
+        }
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& c = colours();
+        auto r = getLocalBounds().toFloat();
+        g.setColour (c.sunken);
+        g.fillRoundedRectangle (r, metrics::radiusSmall);
+
+        auto left = r.removeFromLeft (r.getWidth() * 0.5f);
+        const auto selected = (song ? r : left).reduced (2.0f);
+        g.setColour (c.accent);
+        g.fillRoundedRectangle (selected, metrics::radiusSmall - 1.0f);
+
+        g.setFont (fonts::semibold (fonts::caption));
+        g.setColour (song ? c.textSecondary : c.textOnAccent);
+        g.drawText ("PAT", left, juce::Justification::centred, false);
+        g.setColour (song ? c.textOnAccent : c.textSecondary);
+        g.drawText ("SONG", r, juce::Justification::centred, false);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const bool wantSong = e.position.x >= (float) getWidth() * 0.5f;
+
+        if (wantSong != song)
+            owner.invoke (commands::toggleSongMode);
+    }
+
+private:
+    TransportBar& owner;
+    bool song = false;
+};
+
+//==============================================================================
 TransportBar::TransportBar (Session& s, juce::ApplicationCommandManager& cm)
     : session (s), commands (cm), patternSelector (s, cm)
 {
     setOpaque (true);
+    modeSwitch = std::make_unique<ModeSwitch> (*this);
+    addAndMakeVisible (*modeSwitch);
 
     playButton.onClick          = [this] { invoke (commands::playStop); };
+    loopButton.onClick          = [this] { invoke (commands::toggleLoop); };
     metronomeButton.onClick     = [this] { invoke (commands::toggleMetronome); };
     undoButton.onClick          = [this] { invoke (commands::undo); };
     redoButton.onClick          = [this] { invoke (commands::redo); };
@@ -21,7 +79,7 @@ TransportBar::TransportBar (Session& s, juce::ApplicationCommandManager& cm)
     appearanceButton.onClick    = [this] { invoke (commands::toggleAppearance); };
     settingsButton.onClick      = [this] { invoke (commands::showAudioSettings); };
 
-    for (auto* b : { &playButton, &metronomeButton, &undoButton, &redoButton,
+    for (auto* b : { &playButton, &loopButton, &metronomeButton, &undoButton, &redoButton,
                      &browserButton, &inspectorButton, &appearanceButton, &settingsButton })
         addAndMakeVisible (b);
 
@@ -111,7 +169,16 @@ void TransportBar::setCommandTooltip (IconButton& b, int commandID)
 void TransportBar::updateTooltips()
 {
     setCommandTooltip (playButton, commands::playStop);
+    setCommandTooltip (loopButton, commands::toggleLoop);
     setCommandTooltip (metronomeButton, commands::toggleMetronome);
+
+    juce::String modeTip = "Pattern mode plays the current pattern; song mode plays the playlist";
+    const auto modeKeys = commands.getKeyMappings()->getKeyPressesAssignedToCommand (commands::toggleSongMode);
+
+    if (! modeKeys.isEmpty())
+        modeTip << "  (" << modeKeys.getFirst().getTextDescriptionWithIcons() << ")";
+
+    modeSwitch->setTooltip (modeTip);
     setCommandTooltip (undoButton, commands::undo);
     setCommandTooltip (redoButton, commands::redo);
     setCommandTooltip (browserButton, commands::toggleBrowser);
@@ -162,6 +229,9 @@ void TransportBar::refreshButtons()
     playButton.setIcon (playing ? "square" : "play");
     playButton.setToggleState (playing, juce::dontSendNotification);
     metronomeButton.setToggleState (p.isMetronomeEnabled(), juce::dontSendNotification);
+    loopButton.setToggleState (p.isLoopEnabled(), juce::dontSendNotification);
+    loopButton.setEnabled (p.getPlayMode() == Project::PlayMode::song);
+    modeSwitch->refresh();
     undoButton.setEnabled (p.canUndo());
     redoButton.setEnabled (p.canRedo());
     appearanceButton.setIcon (Theme::get().getAppearance() == Appearance::dark ? "sun" : "moon");
@@ -230,6 +300,7 @@ void TransportBar::paint (juce::Graphics& g)
     g.drawText ("TIME", sigCaption, juce::Justification::centred, false);
     g.drawText ("PATTERN", patternCaption, juce::Justification::centred, false);
     g.drawText ("LENGTH", loopCaption, juce::Justification::centred, false);
+    g.drawText ("MODE", modeCaption, juce::Justification::centred, false);
 
     g.setColour (c.textSecondary);
     g.setFont (fonts::medium (fonts::body));
@@ -262,6 +333,11 @@ void TransportBar::resized()
     playButton.setBounds (r.removeFromLeft (44).withSizeKeepingCentre (44, 36));
     r.removeFromLeft (metrics::m);
 
+    auto mode = r.removeFromLeft (84).withY (fieldY).withHeight (fieldH);
+    modeSwitch->setBounds (mode);
+    modeCaption = captionFor (mode);
+    r.removeFromLeft (metrics::m);
+
     positionArea = r.removeFromLeft (128).withSizeKeepingCentre (128, 42);
     r.removeFromLeft (metrics::l);
 
@@ -287,6 +363,7 @@ void TransportBar::resized()
     loopCaption = captionFor (loop);
     r.removeFromLeft (metrics::s);
 
+    loopButton.setBounds (r.removeFromLeft (30).withSizeKeepingCentre (30, 30));
     metronomeButton.setBounds (r.removeFromLeft (30).withSizeKeepingCentre (30, 30));
 
     // Right side, from the edge inwards.

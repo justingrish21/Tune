@@ -31,15 +31,15 @@ CMakeLists.txt          top level: JUCE + Tracktion (submodule), options, Mac de
 cmake/                  Dependencies.cmake (ASIO SDK, Catch2), TuneDeps.cmake (tune_deps static lib)
 external/tracktion_engine   pinned submodule (develop, includes JUCE as its own submodule)
 resources/fonts, icons  Inter (OFL) and Lucide (ISC) - embedded as TuneBinaryData
-src/engine/             tune_core: no UI. TuneEngine, Project (+ ProjectPatterns, ProjectIDs), PluginCatalog,
+src/engine/             tune_core: no UI. TuneEngine, Project (+ ProjectPatterns, ProjectPlaylist, ProjectIDs), PluginCatalog,
                         Autosave, LiveInput, Music.h
 src/app/                Main, Session (open/save/recovery), MainComponent (commands, menus), ComputerKeyboard,
                         PluginWindowKeys
 src/ui/design/          Theme (palette, metrics), Fonts, Icons, TuneLookAndFeel
 src/ui/controls/        IconButton, ValueField, Knob, Fader, LevelMeter, ReadoutBubble, SearchField
-src/ui/shell/           TransportBar, PatternSelector, StatusBar, Workspace (the panes), ChannelList (the
-                        channel rack), PianoRoll, Inspector, PluginBrowser
-src/ui/panels/          AudioSettings, PluginManager, PluginWindow (TuneUIBehaviour), PanelWindow
+src/ui/shell/           TransportBar, PatternSelector, StatusBar, Workspace (the panes, detachable), Playlist,
+                        ChannelList (the channel rack), PianoRoll, EditorCommands, Inspector, PluginBrowser
+src/ui/panels/          AudioSettings, PluginManager, PluginWindow (TuneUIBehaviour), PanelWindow, ExportPanel
 tests/                  Catch2 engine tests (link tune_core)
 ```
 
@@ -137,9 +137,35 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
   `projectNotesChanged`, not `projectStructureChanged`, so the rack doesn't rebuild on every
   click. The piano roll edits through `Project::editPatternNotes`, which lengthens the
   pattern to fit notes drawn or moved past its end.
-- The loop toggle (Ctrl+L) is song-mode looping (`TUNE/songLoop`, not undoable); it does
-  nothing until the playlist arrives, so the command is disabled. Tempo, time signature and
-  pattern lengths are undoable.
+- Playlist (`ProjectPlaylist.cpp`): placements live in `TUNE/PLAYLIST/PLACEMENT` (id, pattern,
+  lane, start and length in beats; no `length` means "as long as the pattern", so it follows
+  pattern-length changes until resized; `nextId` on PLAYLIST). Each placement gets a **copy**
+  of its pattern's clip on every channel with a clip for that pattern, marked
+  `tunePlacement=<id>`, looping the pattern (`loopStartBeats`/`loopLengthBeats`). Copies are
+  made, refilled and removed by mutators through the undo manager (`addPlacement`,
+  `removePlacement`, `deletePattern`, and `propagatePatternNotes` after every `setStep` /
+  `editPatternNotes`: it copies changed note properties when the notes line up one-to-one, so
+  a drag stays one coalesced undo step, else `copyFrom`). Copy positions are derived in
+  `syncTimeline`. The song is [0, end of the last placement's bar); pattern slots start a
+  bar after it (at 0 with an empty playlist). **Tracktion re-sorts a track's clips by start
+  time asynchronously, through the undo manager, whenever a clip moves** (`ClipOwner`
+  ClipList::handleAsyncUpdate): so clip positions must depend only on undoable state. Moving
+  clips for a non-undoable reason (the play mode, say) would leave a stray undo step of
+  MoveChildActions that kills redo. In tests, pump messages between actions as the app does.
+- Play mode (pattern/song, `Alt+L`) is a member saved as `PLAYLIST/playMode` at save time, like
+  the current pattern. Song mode: the loop is the song, `looping = songLoop` (Ctrl+L, not
+  undoable), and `SongEndWatcher` stops at the end when not looping; positions are absolute;
+  stop returns to where song playback started (`setSongPosition`, the playlist ruler). An
+  empty song can't play (`canPlay`). `getPatternPlayBeat` in song mode is the position inside
+  the playing placement of the current pattern, so the piano roll and rack follow the song.
+- Export: `Project::exportAudio` renders with `te::EditRenderer` on its own thread,
+  `allowedClips` = the song copies (or the pattern's clips), 2 s `endAllowance`, master
+  plugins on; the callback is posted to the message thread.
+- Detached editors: `Workspace::setDetached` moves a pane into an `EditorWindow` whose content
+  is an `ApplicationCommandTarget` passing commands on to MainComponent; MainComponent adds the
+  key mappings and ComputerKeyboard as key listeners. Closing the window re-attaches it.
+- The Edit menu commands go to `MainComponent::editor()`: whichever of the playlist and the
+  piano roll had focus last (`ui::EditorCommands`).
 - When testing with computer use on the dev PC, part of the screen can be covered by an
   invisible window of the Claude app (screenshots hide it, clicks land on it). If clicks in
   one area do nothing, check `WindowFromPoint` before suspecting Tune.
@@ -175,7 +201,9 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | New / Open / Save / Save As | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S |
 | Undo / Redo | Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z |
 | Play / Stop | Space |
-| Loop song (playlist, phase 4) / Metronome | Ctrl+L / Ctrl+M |
+| Pattern / song mode | Alt+L |
+| Loop song (song mode) / Metronome | Ctrl+L / Ctrl+M |
+| Export WAV | Ctrl+R |
 | Add instrument | Ctrl+Shift+A |
 | Delete channel | Ctrl+Delete (or Delete in the channel list) |
 | Rename channel | F2 |
@@ -187,11 +215,13 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | Rename pattern | Shift+F2 |
 | Delete pattern | Ctrl+Shift+Delete |
 | Previous / next pattern | Numpad - / Numpad + or Alt+Up / Alt+Down (or scroll over the pattern selector) |
-| Channel rack / Piano roll (show, hide) | F6 / F7 |
-| Piano roll: select all, cut, copy, paste | Ctrl+A, Ctrl+X, Ctrl+C, Ctrl+V |
-| Piano roll: duplicate, quantize, delete notes | Ctrl+B, Ctrl+Q (Control, also on the Mac), Delete |
+| Playlist / Channel rack / Piano roll (show, hide) | F5 / F6 / F7 |
+| Detach (or re-attach) playlist / channel rack / piano roll | Shift+F5 / Shift+F6 / Shift+F7 |
+| Playlist or piano roll (last used): select all, cut, copy, paste | Ctrl+A, Ctrl+X, Ctrl+C, Ctrl+V |
+| Playlist or piano roll: duplicate, quantize, delete | Ctrl+B, Ctrl+Q (Control, also on the Mac), Delete |
+| Playlist: deselect | Escape |
 | Piano roll: transpose (octave), nudge, deselect | Up/Down (Shift), Left/Right, Escape |
-| Piano roll zoom in / out | Ctrl+= / Ctrl+- (or Ctrl+scroll) |
+| Playlist or piano roll zoom in / out | Ctrl+= / Ctrl+- (or Ctrl+scroll) |
 | Browser | Alt+F8 or Ctrl+Alt+B |
 | Inspector | Ctrl+Alt+I |
 | Find plugin | Ctrl+F |
@@ -208,8 +238,9 @@ Typing keyboard: bottom row `Z S X D C V G B H N J M , L . ; /`, top row
 
 All in Tracktion's settings file, prefixed `tune.`: `appearance`, `accent`, `showBrowser`,
 `showInspector`, `windowState`, `window.*`, `recentFiles`, `lastProjectFolder`,
-`typingKeyboard`, `typingKeyboardOctave`, `pane.<rack|pianoRoll>.shown`, `pane.<...>.weight`,
-`pianoRoll.snap`, `firstScanDone`, `midiInputsInitialised`,
+`typingKeyboard`, `typingKeyboardOctave`, `pane.<playlist|rack|pianoRoll>.shown`, `pane.<...>.weight`,
+`pane.<...>.detached`, `pane.<...>.window`, `pianoRoll.snap`, `playlist.snap`, `export.sampleRate`,
+`export.bitDepth`, `export.folder`, `window.export`, `firstScanDone`, `midiInputsInitialised`,
 `audioDefaultsApplied`, `reopeningProject`, plus PluginCatalog's favourites,
 disabled plugins and custom folders.
 
@@ -218,7 +249,7 @@ disabled plugins and custom folders.
 1. Shell: transport, status bar, audio settings, theme toggle. **(done)**
 2. Plugins and a simple channel list: hosting, scanning, browser, inspector, typing keyboard. **(done)**
 3. Channel rack, step sequencer, piano roll, multiple patterns. **(done)**
-4. Playlist / arrangement, detachable editors, WAV export.
+4. Playlist / arrangement, detachable editors, WAV export. **(done)**
 5. Mixer and effects, freeze/bounce.
 6. Audio recording, sampler, file browser (the Record button arrives here).
 7. Tune's own plugins.

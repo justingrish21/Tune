@@ -2,6 +2,7 @@
 
 #include "app/Session.h"
 #include "app/AppActions.h"
+#include "EditorCommands.h"
 
 namespace tune::ui
 {
@@ -17,6 +18,7 @@ namespace tune::ui
     main window's Edit and View menus.
 */
 class PianoRoll  : public juce::Component,
+                   public EditorCommands,
                    private Session::Listener,
                    private Project::Listener,
                    private juce::ScrollBar::Listener
@@ -27,21 +29,26 @@ public:
 
     bool hasChannel() const;
     bool hasNotes() const;
-    bool hasSelection() const;
+    bool hasSelection() const override;
     static bool canPaste();
 
-    void selectAll();
-    void deleteSelected();
-    void copySelected();
-    void cutSelected();
+    bool canEdit() const override           { return hasChannel(); }
+    bool hasItems() const override          { return hasNotes(); }
+    bool canPasteItems() const override     { return canPaste(); }
+    juce::String getItemName() const override { return "Notes"; }
+
+    void selectAll() override;
+    void deleteSelected() override;
+    void copySelected() override;
+    void cutSelected() override;
     /// Pastes the copied notes where they were copied from, selected, ready to drag.
-    void paste();
+    void paste() override;
     /// Copies the selection (or every note) to just after itself (Ctrl+B).
-    void duplicate();
+    void duplicate() override;
     /// Moves note starts (the selection's, or all) to the nearest snap line.
-    void quantize();
+    void quantize() override;
     /// Horizontal zoom around the centre of the view.
-    void zoom (double factor);
+    void zoom (double factor) override;
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;

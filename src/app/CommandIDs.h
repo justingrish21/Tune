@@ -14,6 +14,7 @@ enum : int
     openProject,
     saveProject,
     saveProjectAs,
+    exportAudio,
 
     // Edit
     undo,
@@ -22,6 +23,7 @@ enum : int
     // Transport
     playStop,
     toggleLoop,
+    toggleSongMode,
     toggleMetronome,
 
     // Channels
@@ -42,7 +44,7 @@ enum : int
     nextPattern,
     previousPattern,
 
-    // Notes (piano roll)
+    // Editing (the playlist or the piano roll, whichever was used last)
     selectAllNotes,
     cutNotes,
     copyNotes,
@@ -52,8 +54,12 @@ enum : int
     deleteNotes,
 
     // View
+    togglePlaylist,
     toggleChannelRack,
     togglePianoRoll,
+    detachPlaylist,
+    detachChannelRack,
+    detachPianoRoll,
     zoomIn,
     zoomOut,
     toggleBrowser,

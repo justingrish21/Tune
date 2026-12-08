@@ -63,20 +63,175 @@ private:
 };
 
 //==============================================================================
+/** A detached editor's window. Its content passes commands on to the main window, so
+    shortcuts and menus work the same from here. */
+class Workspace::EditorWindow  : public juce::DocumentWindow
+{
+public:
+    EditorWindow (Workspace& w, Pane& p)
+        : juce::DocumentWindow (p.title, colours().window, juce::DocumentWindow::allButtons),
+          owner (w), pane (p)
+    {
+        setUsingNativeTitleBar (true);
+        setResizable (true, false);
+        setResizeLimits (360, 200, 10000, 10000);
+
+        holder.target = owner.commandTarget;
+        holder.addAndMakeVisible (*pane.component);
+        setContentNonOwned (&holder, false);
+
+        const auto saved = owner.settings.getValue (settingsKey());
+
+        if (saved.isEmpty() || ! restoreWindowStateFromString (saved))
+            centreWithSize (960, 520);
+    }
+
+    ~EditorWindow() override
+    {
+        owner.settings.setValue (settingsKey(), getWindowStateAsString());
+        holder.removeChildComponent (pane.component);
+        clearContentComponent();
+    }
+
+    void closeButtonPressed() override
+    {
+        // Deleting the window from inside its own callback isn't safe: do it next time round.
+        juce::Component::SafePointer<Workspace> safeOwner (&owner);
+        auto* c = pane.component;
+        juce::MessageManager::callAsync ([safeOwner, c] { if (safeOwner != nullptr) safeOwner->setDetached (*c, false); });
+    }
+
+    void activeWindowStatusChanged() override
+    {
+        if (! isActiveWindow() && owner.onWindowDeactivated)
+            owner.onWindowDeactivated();
+    }
+
+    void lookAndFeelChanged() override
+    {
+        juce::DocumentWindow::lookAndFeelChanged();
+        setBackgroundColour (colours().window);
+    }
+
+private:
+    struct Holder  : public juce::Component,
+                     public juce::ApplicationCommandTarget
+    {
+        juce::ApplicationCommandTarget* target = nullptr;
+
+        void resized() override
+        {
+            for (auto* c : getChildren())
+                c->setBounds (getLocalBounds());
+        }
+
+        juce::ApplicationCommandTarget* getNextCommandTarget() override  { return target; }
+        void getAllCommands (juce::Array<juce::CommandID>&) override {}
+        void getCommandInfo (juce::CommandID, juce::ApplicationCommandInfo&) override {}
+        bool perform (const InvocationInfo&) override  { return false; }
+    };
+
+    Workspace& owner;
+    Pane& pane;
+    Holder holder;
+
+    juce::String settingsKey() const  { return "tune.pane." + pane.key + ".window"; }
+};
+
+//==============================================================================
 Workspace::Workspace (juce::PropertiesFile& s) : settings (s)
 {
     setOpaque (true);
 }
 
-Workspace::~Workspace() = default;
-
-void Workspace::addPane (juce::Component& c, const juce::String& key, bool shownByDefault, double defaultWeight)
+Workspace::~Workspace()
 {
-    panes.push_back ({ &c, key,
-                       settings.getBoolValue ("tune.pane." + key + ".shown", shownByDefault),
-                       juce::jlimit (0.05, 20.0, settings.getDoubleValue ("tune.pane." + key + ".weight", defaultWeight)) });
+    for (auto& p : panes)
+        p.window.reset();
+}
+
+void Workspace::addPane (juce::Component& c, const juce::String& key, const juce::String& title,
+                         bool shownByDefault, double defaultWeight)
+{
+    auto& p = panes.emplace_back();
+    p.component = &c;
+    p.key = key;
+    p.title = title;
+    p.shown = settings.getBoolValue ("tune.pane." + key + ".shown", shownByDefault);
+    p.weight = juce::jlimit (0.05, 20.0, settings.getDoubleValue ("tune.pane." + key + ".weight", defaultWeight));
+    p.detached = settings.getBoolValue ("tune.pane." + key + ".detached", false);
     addChildComponent (c);
     layout();
+}
+
+void Workspace::restoreDetached()
+{
+    for (auto& p : panes)
+        if (p.detached)
+            openWindow (p);
+
+    layout();
+}
+
+void Workspace::openWindow (Pane& p)
+{
+    removeChildComponent (p.component);
+    p.window = std::make_unique<EditorWindow> (*this, p);
+
+    if (onWindowCreated)
+        onWindowCreated (*p.window);
+
+    p.component->setVisible (true);
+    p.window->setVisible (p.shown);
+}
+
+void Workspace::closeWindow (Pane& p)
+{
+    p.window.reset();
+    addChildComponent (p.component);
+}
+
+bool Workspace::isDetached (const juce::Component& c) const
+{
+    for (auto& p : panes)
+        if (p.component == &c)
+            return p.detached;
+
+    return false;
+}
+
+juce::DocumentWindow* Workspace::getWindow (const juce::Component& c) const
+{
+    for (auto& p : panes)
+        if (p.component == &c)
+            return p.window.get();
+
+    return nullptr;
+}
+
+void Workspace::setDetached (juce::Component& c, bool detach)
+{
+    auto* p = find (c);
+
+    if (p == nullptr || p->detached == detach)
+        return;
+
+    p->detached = detach;
+    p->shown = true;
+
+    if (detach)
+        openWindow (*p);
+    else
+        closeWindow (*p);
+
+    save();
+    layout();
+    repaint();
+
+    if (detach)
+        p->window->toFront (true);
+
+    c.grabKeyboardFocus();
 }
 
 Workspace::Pane* Workspace::find (const juce::Component& c)
@@ -102,6 +257,15 @@ void Workspace::setShown (juce::Component& c, bool shown)
     if (auto* p = find (c); p != nullptr && p->shown != shown)
     {
         p->shown = shown;
+
+        if (p->window != nullptr)
+        {
+            p->window->setVisible (shown);
+
+            if (shown)
+                p->window->toFront (true);
+        }
+
         save();
         layout();
         repaint();
@@ -113,7 +277,7 @@ std::vector<Workspace::Pane*> Workspace::shownPanes()
     std::vector<Pane*> result;
 
     for (auto& p : panes)
-        if (p.shown)
+        if (p.shown && ! p.detached)
             result.push_back (&p);
 
     return result;
@@ -125,6 +289,7 @@ void Workspace::save()
     {
         settings.setValue ("tune.pane." + p.key + ".shown", p.shown);
         settings.setValue ("tune.pane." + p.key + ".weight", p.weight);
+        settings.setValue ("tune.pane." + p.key + ".detached", p.detached);
     }
 }
 
@@ -144,7 +309,8 @@ void Workspace::layout()
         dividers.removeLast();
 
     for (auto& p : panes)
-        p.component->setVisible (p.shown);
+        if (! p.detached)
+            p.component->setVisible (p.shown);
 
     if (shown.empty())
         return;
@@ -181,7 +347,7 @@ void Workspace::paint (juce::Graphics& g)
     {
         g.setColour (c.textSecondary);
         g.setFont (fonts::regular (fonts::body));
-        g.drawFittedText ("Show the channel rack (F6) or the piano roll (F7) from the View menu.",
+        g.drawFittedText ("Show the playlist (F5), the channel rack (F6) or the piano roll (F7) from the View menu.",
                           getLocalBounds().reduced (metrics::xl), juce::Justification::centred, 2);
     }
 }

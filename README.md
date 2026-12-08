@@ -3,15 +3,15 @@
 A free, cross-platform digital audio workstation for Windows and macOS, with an
 FL Studio-style workflow and a clean, Apple-like design.
 
-> Early development. Phases 1 to 3 are done: the app shell, VST3/AU plugin hosting with
+> Early development. Phases 1 to 4 are done: the app shell, VST3/AU plugin hosting with
 > an effect chain per channel, FL Studio-style patterns with a channel rack step sequencer
-> and a piano roll. The playlist (arranging patterns into a song), mixer and recording
-> come next.
+> and a piano roll, and a playlist to arrange patterns into a song and export it as WAV.
+> The mixer and recording come next.
 
 ## What works now
 
-- Transport: play/stop, tempo, time signature, pattern selector and length, metronome, CPU
-  meter, master meter.
+- Transport: play/stop, pattern or song mode, song loop, tempo, time signature, pattern
+  selector and length, metronome, CPU meter, master meter.
 - Plugins: out-of-process VST3 scanning (AU too on the Mac), a searchable browser with
   favourites, a plugin manager (enable/disable, folders, blocked plugins).
 - Channels: add an instrument, then up to ten effects; volume, pan, mute, solo, meters,
@@ -22,6 +22,11 @@ FL Studio-style workflow and a clean, Apple-like design.
   show them in miniature.
 - Piano roll: draw, move, resize, delete and select notes, velocity lane, snap, zoom,
   transpose, nudge, cut/copy/paste, duplicate, quantize; the keys play the channel.
+- Playlist: place patterns on lanes, move, lengthen (a clip repeats its pattern), delete,
+  select, cut/copy/paste, duplicate, quantize, snap, zoom; click the ruler to play the song
+  from there. Clips show their pattern's notes and follow every edit.
+- Detach the playlist, channel rack or piano roll into windows of their own (Shift+F5/F6/F7).
+- Export WAV (Ctrl+R): the song or the current pattern, 44.1 to 96 kHz, 16/24/32-bit.
 - Play the selected channel from the computer keyboard (FL's layout) or any MIDI input.
 - Projects: new, open, save, undo/redo, autosave and crash recovery.
 - Dark and light appearance with a choice of accent colour.

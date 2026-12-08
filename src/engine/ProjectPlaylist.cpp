@@ -345,3 +345,54 @@ juce::Array<te::Clip*> Project::getPatternClips (int patternId) const
 }
 
 } // namespace tune
+
+namespace tune
+{
+//==============================================================================
+std::shared_ptr<te::EditRenderer::Handle> Project::exportAudio (const ExportOptions& options,
+                                                               std::function<void (const juce::String&)> onFinished,
+                                                               juce::String& error)
+{
+    const auto clips = options.wholeSong ? getSongClips() : getPatternClips (getCurrentPattern());
+
+    if (clips.isEmpty())
+    {
+        error = options.wholeSong ? "The song is empty. Place patterns with notes in the playlist first."
+                                  : "This pattern has no notes to export.";
+        return {};
+    }
+
+    if (! options.file.getParentDirectory().createDirectory()
+         || (options.file.existsAsFile() && ! options.file.hasWriteAccess()))
+    {
+        error = "Can't write to " + options.file.getFullPathName() + ".";
+        return {};
+    }
+
+    stop();
+
+    // Lives as long as the program: the render thread uses it after this returns.
+    static juce::WavAudioFormat wav;
+
+    te::Renderer::Parameters params (*edit);
+    params.destFile = options.file;
+    params.audioFormat = &wav;
+    params.bitDepth = options.bitDepth == 16 || options.bitDepth == 32 ? options.bitDepth : 24;
+    params.sampleRateForAudio = options.sampleRate;
+    params.blockSizeForAudio = 512;
+    params.time = options.wholeSong ? getSongTimeRange() : getPatternTimeRange (getCurrentPattern());
+    params.endAllowance = te::TimeDuration::fromSeconds (2.0);
+    params.allowedClips = clips;
+    params.useMasterPlugins = true;
+    params.canRenderInMono = false;
+    params.ditheringEnabled = params.bitDepth == 16;
+
+    // The callback comes from the render thread; hand the result to the message thread.
+    return te::EditRenderer::render (params, [onFinished] (tl::expected<juce::File, std::string> result)
+    {
+        const auto message = result.has_value() ? juce::String() : juce::String (result.error());
+        juce::MessageManager::callAsync ([onFinished, message] { onFinished (message); });
+    });
+}
+
+} // namespace tune

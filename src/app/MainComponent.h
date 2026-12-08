@@ -7,6 +7,7 @@
 #include "ui/shell/StatusBar.h"
 #include "ui/shell/ChannelList.h"
 #include "ui/shell/PianoRoll.h"
+#include "ui/shell/Playlist.h"
 #include "ui/shell/Workspace.h"
 #include "ui/shell/Inspector.h"
 #include "ui/shell/PluginBrowser.h"
@@ -17,7 +18,7 @@ namespace tune
 {
 /**
     The main window's content: transport bar on top, browser on the left, the editors
-    (channel rack, piano roll) in the middle, inspector on the right, status bar at the bottom.
+    (playlist, channel rack, piano roll) in the middle, inspector on the right, status bar at the bottom.
 
     It is also where every command is described (name, shortcut, menu) and performed, and
     it carries out the AppActions the panels ask for.
@@ -27,6 +28,7 @@ class MainComponent  : public juce::Component,
                        public juce::MenuBarModel,
                        public AppActions,
                        private Session::Listener,
+                       private juce::FocusChangeListener,
                        private juce::Timer
 {
 public:
@@ -68,6 +70,7 @@ private:
 
     ui::TransportBar transport;
     ui::PluginBrowser browser;
+    ui::Playlist playlist;
     ui::ChannelList channels;
     ui::PianoRoll pianoRoll;
     ui::Workspace workspace;
@@ -78,7 +81,11 @@ private:
     juce::MenuBarComponent menuBar { this };
    #endif
 
-    std::unique_ptr<ui::PanelWindow> audioSettingsWindow, pluginManagerWindow;
+    std::unique_ptr<ui::PanelWindow> audioSettingsWindow, pluginManagerWindow, exportWindow;
+
+    /// The editor the Edit menu works on: the one used last (playlist or piano roll).
+    ui::EditorCommands* lastEditor = nullptr;
+    ui::EditorCommands* editor() const;
 
     // Panel slide animation: 0 = hidden, 1 = shown.
     bool browserShown = true, inspectorShown = true;
@@ -93,10 +100,12 @@ private:
     void selectAdjacentChannel (int delta);
     void showInstrumentWindow();
     void togglePane (juce::Component&);
-    bool pianoRollIsActive() const;
+    void toggleDetached (juce::Component&);
+    void showExport();
     void updateWindowTitle();
 
     void sessionProjectChanged() override;
+    void globalFocusChanged (juce::Component*) override;
     void timerCallback() override;
 
     JUCE_DECLARE_NON_COPYABLE (MainComponent)
