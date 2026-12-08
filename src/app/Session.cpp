@@ -117,7 +117,8 @@ void Session::dropComparison()
     if (compareA != juce::File())
         compareA.deleteFile();
 
-    compareA = compareB = {};
+    compareA = juce::File();
+    compareB = juce::File();
     showingB = false;
 }
 
