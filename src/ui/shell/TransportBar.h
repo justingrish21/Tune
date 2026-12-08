@@ -4,11 +4,13 @@
 #include "ui/controls/IconButton.h"
 #include "ui/controls/ValueField.h"
 #include "ui/controls/LevelMeter.h"
+#include "PatternSelector.h"
 
 namespace tune::ui
 {
 /**
-    The bar across the top: play/stop, position, tempo, time signature, loop, metronome,
+    The bar across the top: play/stop, position, tempo, time signature, the pattern
+    selector and pattern length, metronome,
     undo/redo, CPU load, master level, and the panel and appearance toggles.
     Buttons invoke application commands, so each does exactly what its shortcut does.
 */
@@ -24,6 +26,8 @@ public:
     /// Called by the main component when panel visibility or the appearance changes.
     void setPanelStates (bool browserVisible, bool inspectorVisible);
 
+    PatternSelector& getPatternSelector()      { return patternSelector; }
+
     /// Reads each button's shortcut from the key mappings (call after commands are registered).
     void updateTooltips();
 
@@ -36,7 +40,6 @@ private:
     juce::ApplicationCommandManager& commands;
 
     IconButton playButton { "play", "Play / Stop", IconButton::Style::filled };
-    IconButton loopButton { "repeat", "Loop" };
     IconButton metronomeButton { "metronome", "Metronome" };
     IconButton undoButton { "undo-2", "Undo" };
     IconButton redoButton { "redo-2", "Redo" };
@@ -47,10 +50,11 @@ private:
 
     ValueField bpmField, numeratorField, denominatorField, loopBarsField;
     LevelMeter masterMeter;
+    PatternSelector patternSelector;
 
     juce::String positionText, timeText;
     float cpu = 0.0f;
-    juce::Rectangle<int> positionArea, cpuArea, bpmCaption, sigCaption, loopCaption, sigSlash;
+    juce::Rectangle<int> positionArea, cpuArea, bpmCaption, sigCaption, loopCaption, patternCaption, sigSlash;
 
     void attach();
     void refreshFields();

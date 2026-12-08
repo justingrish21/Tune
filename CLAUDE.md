@@ -31,12 +31,14 @@ CMakeLists.txt          top level: JUCE + Tracktion (submodule), options, Mac de
 cmake/                  Dependencies.cmake (ASIO SDK, Catch2), TuneDeps.cmake (tune_deps static lib)
 external/tracktion_engine   pinned submodule (develop, includes JUCE as its own submodule)
 resources/fonts, icons  Inter (OFL) and Lucide (ISC) - embedded as TuneBinaryData
-src/engine/             tune_core: no UI. TuneEngine, Project, PluginCatalog, Autosave, LiveInput, Music.h
+src/engine/             tune_core: no UI. TuneEngine, Project (+ ProjectPatterns, ProjectIDs), PluginCatalog,
+                        Autosave, LiveInput, Music.h
 src/app/                Main, Session (open/save/recovery), MainComponent (commands, menus), ComputerKeyboard,
                         PluginWindowKeys
 src/ui/design/          Theme (palette, metrics), Fonts, Icons, TuneLookAndFeel
 src/ui/controls/        IconButton, ValueField, Knob, Fader, LevelMeter, ReadoutBubble, SearchField
-src/ui/shell/           TransportBar, StatusBar, ChannelList (the channel rack), Inspector, PluginBrowser
+src/ui/shell/           TransportBar, PatternSelector, StatusBar, Workspace (the panes), ChannelList (the
+                        channel rack), PianoRoll, Inspector, PluginBrowser
 src/ui/panels/          AudioSettings, PluginManager, PluginWindow (TuneUIBehaviour), PanelWindow
 tests/                  Catch2 engine tests (link tune_core)
 ```
@@ -114,17 +116,30 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
   so with the typing keyboard on (Ctrl+T) their piano letters play notes, as in FL. Other
   keys the plugin passes on reach `PluginWindow::keyPressed`, which runs Tune's shortcut on
   the main window, so Space and friends work from a plugin window too.
-- Pattern (phase 3, one per project for now): each channel's notes are one `MidiClip` on its
-  track, marked `tunePattern`, made on the first step, starting at 0 and exactly as long as
-  the loop, which *is* the pattern length (`tune.loopBars`, default 1 bar; new projects
-  loop, like FL's pattern mode). The clip's length is derived state: `syncPatternClips`
-  writes it without the undo manager whenever tempo, time signature or loop length change,
-  because it also has to run during undo/redo, when the UndoManager refuses new actions.
+- Patterns (`ProjectPatterns.cpp`): the list lives in `TUNE/PATTERNS/PATTERN` (id, name,
+  colour, bars; `nextId` on PATTERNS, ids never reused). A channel's notes for a pattern are
+  a `MidiClip` on its track marked `tunePattern=<id>` (version 1's single pattern wrote
+  `true`, which reads back as id 1, so old projects load as "Pattern 1"; its `loopBars`
+  becomes that pattern's bars). Each pattern has its own slot on the timeline, one after
+  another from bar 0; the transport loop is the current pattern's slot and patterns always
+  loop. Clip positions and the loop are **derived**: `syncTimeline()` writes them without the
+  undo manager whenever tempo, time signature, a pattern's length or the pattern list change,
+  or a clip/track comes back (undo/redo). Rule that keeps undo safe: derived writes are
+  property writes only; every child add/remove (clips, notes, patterns) goes through the
+  undo manager in a mutator, never from a listener. (JUCE's ValueTree undo re-adds and removes
+  children *by index*, so an unrecorded child add/remove in the same parent breaks it.)
+  Which pattern is current is a member (saved as `PATTERNS/current` at save time, under
+  `ignoreTreeChanges`), so switching isn't an edit. Positions shown to the user (bar:beat,
+  time, playing step, piano-roll playhead) are relative to the current pattern's slot.
   Steps are sixteenths (`getStepsPerBar` = numerator × 16 / denominator); a step is "on"
-  when a note starts exactly on it. Note edits notify `projectNotesChanged`, not
-  `projectStructureChanged`, so the rack doesn't rebuild on every click.
-- Loop length and the loop toggle are not undoable (transport settings); tempo and time
-  signature are.
+  when a note starts exactly on it. The rack shows a mini piano roll instead of steps once
+  a channel's notes aren't plain steps (other pitch, length or off-grid). Note edits notify
+  `projectNotesChanged`, not `projectStructureChanged`, so the rack doesn't rebuild on every
+  click. The piano roll edits through `Project::editPatternNotes`, which lengthens the
+  pattern to fit notes drawn or moved past its end.
+- The loop toggle (Ctrl+L) is song-mode looping (`TUNE/songLoop`, not undoable); it does
+  nothing until the playlist arrives, so the command is disabled. Tempo, time signature and
+  pattern lengths are undoable.
 - When testing with computer use on the dev PC, part of the screen can be covered by an
   invisible window of the Claude app (screenshots hide it, clicks land on it). If clicks in
   one area do nothing, check `WindowFromPoint` before suspecting Tune.
@@ -160,13 +175,23 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | New / Open / Save / Save As | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S |
 | Undo / Redo | Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z |
 | Play / Stop | Space |
-| Loop / Metronome | Ctrl+L / Ctrl+M |
+| Loop song (playlist, phase 4) / Metronome | Ctrl+L / Ctrl+M |
 | Add instrument | Ctrl+Shift+A |
 | Delete channel | Ctrl+Delete (or Delete in the channel list) |
 | Rename channel | F2 |
 | Select next / previous channel | Down / Up |
 | Show instrument window | Return |
 | Mute / Solo selected channel | Alt+M / Alt+S |
+| New pattern | F4 |
+| Clone pattern | Ctrl+Shift+C |
+| Rename pattern | Shift+F2 |
+| Delete pattern | Ctrl+Shift+Delete |
+| Previous / next pattern | Numpad - / Numpad + or Alt+Up / Alt+Down (or scroll over the pattern selector) |
+| Channel rack / Piano roll (show, hide) | F6 / F7 |
+| Piano roll: select all, cut, copy, paste | Ctrl+A, Ctrl+X, Ctrl+C, Ctrl+V |
+| Piano roll: duplicate, quantize, delete notes | Ctrl+B, Ctrl+Q (Control, also on the Mac), Delete |
+| Piano roll: transpose (octave), nudge, deselect | Up/Down (Shift), Left/Right, Escape |
+| Piano roll zoom in / out | Ctrl+= / Ctrl+- (or Ctrl+scroll) |
 | Browser | Alt+F8 or Ctrl+Alt+B |
 | Inspector | Ctrl+Alt+I |
 | Find plugin | Ctrl+F |
@@ -183,7 +208,8 @@ Typing keyboard: bottom row `Z S X D C V G B H N J M , L . ; /`, top row
 
 All in Tracktion's settings file, prefixed `tune.`: `appearance`, `accent`, `showBrowser`,
 `showInspector`, `windowState`, `window.*`, `recentFiles`, `lastProjectFolder`,
-`typingKeyboard`, `typingKeyboardOctave`, `firstScanDone`, `midiInputsInitialised`,
+`typingKeyboard`, `typingKeyboardOctave`, `pane.<rack|pianoRoll>.shown`, `pane.<...>.weight`,
+`pianoRoll.snap`, `firstScanDone`, `midiInputsInitialised`,
 `audioDefaultsApplied`, `reopeningProject`, plus PluginCatalog's favourites,
 disabled plugins and custom folders.
 
@@ -191,7 +217,7 @@ disabled plugins and custom folders.
 
 1. Shell: transport, status bar, audio settings, theme toggle. **(done)**
 2. Plugins and a simple channel list: hosting, scanning, browser, inspector, typing keyboard. **(done)**
-3. Channel rack, step sequencer, piano roll. **(in progress: rack and step sequencer done; piano roll and multiple patterns next)**
+3. Channel rack, step sequencer, piano roll, multiple patterns. **(done)**
 4. Playlist / arrangement, detachable editors, WAV export.
 5. Mixer and effects, freeze/bounce.
 6. Audio recording, sampler, file browser (the Record button arrives here).

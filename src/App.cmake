@@ -48,6 +48,9 @@ target_sources(Tune PRIVATE
     ui/shell/TransportBar.h         ui/shell/TransportBar.cpp
     ui/shell/StatusBar.h            ui/shell/StatusBar.cpp
     ui/shell/ChannelList.h          ui/shell/ChannelList.cpp
+    ui/shell/PatternSelector.h      ui/shell/PatternSelector.cpp
+    ui/shell/PianoRoll.h            ui/shell/PianoRoll.cpp
+    ui/shell/Workspace.h            ui/shell/Workspace.cpp
     ui/shell/Inspector.h            ui/shell/Inspector.cpp
     ui/shell/PluginBrowser.h        ui/shell/PluginBrowser.cpp
 

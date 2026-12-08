@@ -22,6 +22,8 @@ MainComponent::MainComponent (Session& s, juce::ApplicationCommandManager& cm, C
       transport (s, cm),
       browser (s.engine().getPluginCatalog(), *this),
       channels (s, *this),
+      pianoRoll (s, *this),
+      workspace (s.engine().getSettings()),
       inspector (s, *this),
       statusBar (s, k)
 {
@@ -36,7 +38,9 @@ MainComponent::MainComponent (Session& s, juce::ApplicationCommandManager& cm, C
 
     addAndMakeVisible (transport);
     addAndMakeVisible (browser);
-    addAndMakeVisible (channels);
+    workspace.addPane (channels, "rack", true, 1.0);
+    workspace.addPane (pianoRoll, "pianoRoll", true, 1.4);
+    addAndMakeVisible (workspace);
     inspectorView.setViewedComponent (&inspector, false);
     inspectorView.setScrollBarsShown (true, false);
     addAndMakeVisible (inspectorView);
@@ -113,7 +117,7 @@ void MainComponent::resized()
     inspector.fitToViewport();
     r.removeFromRight (iw);
 
-    channels.setBounds (r);
+    workspace.setBounds (r);
 }
 
 juce::String MainComponent::getWindowTitle() const
@@ -343,6 +347,29 @@ void MainComponent::startRenamingSelectedChannel()
     channels.startRenamingSelected();
 }
 
+void MainComponent::showPianoRoll()
+{
+    workspace.setShown (pianoRoll, true);
+    pianoRoll.grabKeyboardFocus();
+    commandManager.commandStatusChanged();
+}
+
+void MainComponent::togglePane (juce::Component& pane)
+{
+    const bool show = ! workspace.isShown (pane);
+    workspace.setShown (pane, show);
+
+    if (show)
+        pane.grabKeyboardFocus();
+    else if (pane.hasKeyboardFocus (true))
+        grabKeyboardFocus();
+}
+
+bool MainComponent::pianoRollIsActive() const
+{
+    return workspace.isShown (pianoRoll) && pianoRoll.hasChannel();
+}
+
 void MainComponent::flash (const juce::String& message)
 {
     statusBar.flash (message);
@@ -359,6 +386,9 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& ids)
                     playStop, toggleLoop, toggleMetronome,
                     commands::addInstrument, deleteChannel, renameChannel, selectNextChannel, selectPreviousChannel,
                     commands::showInstrumentWindow, toggleMute, toggleSolo,
+                    newPattern, clonePattern, renamePattern, deletePattern, nextPattern, previousPattern,
+                    selectAllNotes, cutNotes, copyNotes, pasteNotes, duplicateNotes, quantizeNotes, deleteNotes,
+                    toggleChannelRack, togglePianoRoll, zoomIn, zoomOut,
                     toggleBrowser, toggleInspector, findPlugin, commands::toggleAppearance,
                     commands::showAudioSettings, commands::showPluginManager, scanForPlugins,
                     toggleTypingKeyboard, octaveDown, octaveUp });
@@ -412,9 +442,10 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.addDefaultKeypress (KP::spaceKey, 0);
             break;
         case toggleLoop:
-            info.setInfo ("Loop", "Loop playback over the loop length", "Transport", 0);
+            info.setInfo ("Loop Song", "Loop the song when playing the playlist (patterns always loop)", "Transport", 0);
             info.addDefaultKeypress ('l', cmd);
             info.setTicked (p.isLoopEnabled());
+            info.setActive (false); // the playlist (song mode) arrives in phase 4
             break;
         case toggleMetronome:
             info.setInfo ("Metronome", "Click on every beat while playing", "Transport", 0);
@@ -461,6 +492,95 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.addDefaultKeypress ('s', alt);
             info.setActive (hasChannel);
             info.setTicked (hasChannel && selected->isSolo (false));
+            break;
+
+        case newPattern:
+            info.setInfo ("New Pattern", "Add an empty pattern and switch to it", "Pattern", 0);
+            info.addDefaultKeypress (KP::F4Key, 0);
+            break;
+        case clonePattern:
+            info.setInfo ("Clone Pattern", "Copy the current pattern to a new one", "Pattern", 0);
+            info.addDefaultKeypress ('c', cmd | shift);
+            break;
+        case renamePattern:
+            info.setInfo ("Rename Pattern", "Rename the current pattern", "Pattern", 0);
+            info.addDefaultKeypress (KP::F2Key, shift);
+            break;
+        case deletePattern:
+            info.setInfo ("Delete Pattern", "Delete the current pattern and its notes", "Pattern", 0);
+            info.addDefaultKeypress (KP::deleteKey, cmd | shift);
+            info.addDefaultKeypress (KP::backspaceKey, cmd | shift);
+            info.setActive (p.canDeletePattern());
+            break;
+        case nextPattern:
+            info.setInfo ("Next Pattern", "Switch to the next pattern in the list", "Pattern", 0);
+            info.addDefaultKeypress (KP::numberPadAdd, 0);
+            info.addDefaultKeypress (KP::downKey, alt);
+            info.setActive (p.getNumPatterns() > 1);
+            break;
+        case previousPattern:
+            info.setInfo ("Previous Pattern", "Switch to the previous pattern in the list", "Pattern", 0);
+            info.addDefaultKeypress (KP::numberPadSubtract, 0);
+            info.addDefaultKeypress (KP::upKey, alt);
+            info.setActive (p.getNumPatterns() > 1);
+            break;
+
+        case selectAllNotes:
+            info.setInfo ("Select All Notes", "Select every note in the piano roll", "Edit", 0);
+            info.addDefaultKeypress ('a', cmd);
+            info.setActive (pianoRollIsActive() && pianoRoll.hasNotes());
+            break;
+        case cutNotes:
+            info.setInfo ("Cut", "Cut the selected notes", "Edit", 0);
+            info.addDefaultKeypress ('x', cmd);
+            info.setActive (pianoRollIsActive() && pianoRoll.hasSelection());
+            break;
+        case copyNotes:
+            info.setInfo ("Copy", "Copy the selected notes", "Edit", 0);
+            info.addDefaultKeypress ('c', cmd);
+            info.setActive (pianoRollIsActive() && pianoRoll.hasSelection());
+            break;
+        case pasteNotes:
+            info.setInfo ("Paste", "Paste notes where they were copied from", "Edit", 0);
+            info.addDefaultKeypress ('v', cmd);
+            info.setActive (pianoRollIsActive() && ui::PianoRoll::canPaste());
+            break;
+        case duplicateNotes:
+            info.setInfo ("Duplicate", "Copy the selected notes (or all) to just after themselves", "Edit", 0);
+            info.addDefaultKeypress ('b', cmd);
+            info.setActive (pianoRollIsActive() && pianoRoll.hasNotes());
+            break;
+        case quantizeNotes:
+            info.setInfo ("Quantize", "Move note starts (the selected, or all) to the snap", "Edit", 0);
+            info.addDefaultKeypress ('q', juce::ModifierKeys::ctrlModifier);
+            info.setActive (pianoRollIsActive() && pianoRoll.hasNotes());
+            break;
+        case deleteNotes:
+            info.setInfo ("Delete Notes", "Delete the selected notes", "Edit", 0);
+            info.addDefaultKeypress (KP::deleteKey, 0);
+            info.addDefaultKeypress (KP::backspaceKey, 0);
+            info.setActive (pianoRollIsActive() && pianoRoll.hasSelection());
+            break;
+
+        case toggleChannelRack:
+            info.setInfo ("Channel Rack", "Show or hide the channel rack", "View", 0);
+            info.addDefaultKeypress (KP::F6Key, 0);
+            info.setTicked (workspace.isShown (channels));
+            break;
+        case togglePianoRoll:
+            info.setInfo ("Piano Roll", "Show or hide the piano roll", "View", 0);
+            info.addDefaultKeypress (KP::F7Key, 0);
+            info.setTicked (workspace.isShown (pianoRoll));
+            break;
+        case zoomIn:
+            info.setInfo ("Zoom In", "Zoom the piano roll in", "View", 0);
+            info.addDefaultKeypress ('=', cmd);
+            info.setActive (workspace.isShown (pianoRoll));
+            break;
+        case zoomOut:
+            info.setInfo ("Zoom Out", "Zoom the piano roll out", "View", 0);
+            info.addDefaultKeypress ('-', cmd);
+            info.setActive (workspace.isShown (pianoRoll));
             break;
 
         case toggleBrowser:
@@ -553,6 +673,33 @@ bool MainComponent::perform (const InvocationInfo& info)
         case toggleMute:            if (auto* t = p.getSelectedChannel()) t->setMute (! t->isMuted (false)); break;
         case toggleSolo:            if (auto* t = p.getSelectedChannel()) t->setSolo (! t->isSolo (false)); break;
 
+        case newPattern:            p.beginUndoStep(); p.addPattern(); flash ("Added " + p.getPatternName (p.getCurrentPattern()) + "."); break;
+        case clonePattern:          p.beginUndoStep(); p.clonePattern (p.getCurrentPattern()); flash ("Cloned to " + p.getPatternName (p.getCurrentPattern()) + "."); break;
+        case renamePattern:         transport.getPatternSelector().startRenaming(); break;
+        case deletePattern:
+        {
+            const auto name = p.getPatternName (p.getCurrentPattern());
+            p.beginUndoStep();
+            p.deletePattern (p.getCurrentPattern());
+            flash ("Deleted " + name + ". Undo brings it back.");
+            break;
+        }
+        case nextPattern:           p.selectAdjacentPattern (1); break;
+        case previousPattern:       p.selectAdjacentPattern (-1); break;
+
+        case selectAllNotes:        pianoRoll.selectAll(); break;
+        case cutNotes:              pianoRoll.cutSelected(); break;
+        case copyNotes:             pianoRoll.copySelected(); break;
+        case pasteNotes:            pianoRoll.paste(); break;
+        case duplicateNotes:        pianoRoll.duplicate(); break;
+        case quantizeNotes:         pianoRoll.quantize(); break;
+        case deleteNotes:           pianoRoll.deleteSelected(); break;
+
+        case toggleChannelRack:     togglePane (channels); break;
+        case togglePianoRoll:       togglePane (pianoRoll); break;
+        case zoomIn:                pianoRoll.zoom (1.25); break;
+        case zoomOut:               pianoRoll.zoom (0.8); break;
+
         case toggleBrowser:         setBrowserShown (! browserShown); break;
         case toggleInspector:       setInspectorShown (! inspectorShown); break;
         case findPlugin:
@@ -588,7 +735,7 @@ bool MainComponent::perform (const InvocationInfo& info)
 
 juce::StringArray MainComponent::getMenuBarNames()
 {
-    return { "File", "Edit", "Transport", "Channel", "View", "Options" };
+    return { "File", "Edit", "Transport", "Channel", "Pattern", "View", "Options" };
 }
 
 juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
@@ -619,6 +766,15 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         case 1:
             m.addCommandItem (&commandManager, undo);
             m.addCommandItem (&commandManager, redo);
+            m.addSeparator();
+            m.addCommandItem (&commandManager, cutNotes);
+            m.addCommandItem (&commandManager, copyNotes);
+            m.addCommandItem (&commandManager, pasteNotes);
+            m.addCommandItem (&commandManager, duplicateNotes);
+            m.addCommandItem (&commandManager, deleteNotes);
+            m.addSeparator();
+            m.addCommandItem (&commandManager, selectAllNotes);
+            m.addCommandItem (&commandManager, quantizeNotes);
             break;
         case 2:
             m.addCommandItem (&commandManager, playStop);
@@ -640,7 +796,24 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (&commandManager, deleteChannel);
             break;
         case 4:
+            m.addCommandItem (&commandManager, newPattern);
+            m.addCommandItem (&commandManager, clonePattern);
+            m.addCommandItem (&commandManager, renamePattern);
+            m.addSubMenu ("Colour", ui::PatternSelector::makeColourMenu (session.project()));
+            m.addSeparator();
+            m.addCommandItem (&commandManager, previousPattern);
+            m.addCommandItem (&commandManager, nextPattern);
+            m.addSeparator();
+            m.addCommandItem (&commandManager, deletePattern);
+            break;
+        case 5:
         {
+            m.addCommandItem (&commandManager, toggleChannelRack);
+            m.addCommandItem (&commandManager, togglePianoRoll);
+            m.addSeparator();
+            m.addCommandItem (&commandManager, zoomIn);
+            m.addCommandItem (&commandManager, zoomOut);
+            m.addSeparator();
             m.addCommandItem (&commandManager, toggleBrowser);
             m.addCommandItem (&commandManager, toggleInspector);
             m.addCommandItem (&commandManager, findPlugin);
@@ -656,7 +829,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSubMenu ("Accent Colour", accents);
             break;
         }
-        case 5:
+        case 6:
             m.addCommandItem (&commandManager, commands::showAudioSettings);
             m.addCommandItem (&commandManager, commands::showPluginManager);
             m.addCommandItem (&commandManager, scanForPlugins);

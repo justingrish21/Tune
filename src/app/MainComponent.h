@@ -6,6 +6,8 @@
 #include "ui/shell/TransportBar.h"
 #include "ui/shell/StatusBar.h"
 #include "ui/shell/ChannelList.h"
+#include "ui/shell/PianoRoll.h"
+#include "ui/shell/Workspace.h"
 #include "ui/shell/Inspector.h"
 #include "ui/shell/PluginBrowser.h"
 #include "ui/panels/PanelWindow.h"
@@ -14,8 +16,8 @@
 namespace tune
 {
 /**
-    The main window's content: transport bar on top, browser on the left, channels in the
-    middle, inspector on the right, status bar at the bottom.
+    The main window's content: transport bar on top, browser on the left, the editors
+    (channel rack, piano roll) in the middle, inspector on the right, status bar at the bottom.
 
     It is also where every command is described (name, shortcut, menu) and performed, and
     it carries out the AppActions the panels ask for.
@@ -56,6 +58,7 @@ public:
     void showAddEffectMenu (juce::Component* target) override;
     void showPluginManager() override;
     void startRenamingSelectedChannel() override;
+    void showPianoRoll() override;
     void flash (const juce::String&) override;
 
 private:
@@ -66,6 +69,8 @@ private:
     ui::TransportBar transport;
     ui::PluginBrowser browser;
     ui::ChannelList channels;
+    ui::PianoRoll pianoRoll;
+    ui::Workspace workspace;
     ui::Inspector inspector;
     juce::Viewport inspectorView;
     ui::StatusBar statusBar;
@@ -87,6 +92,8 @@ private:
     void setAccent (ui::Accent);
     void selectAdjacentChannel (int delta);
     void showInstrumentWindow();
+    void togglePane (juce::Component&);
+    bool pianoRollIsActive() const;
     void updateWindowTitle();
 
     void sessionProjectChanged() override;

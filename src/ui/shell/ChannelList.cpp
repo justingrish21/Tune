@@ -19,11 +19,16 @@ static constexpr int headerHeight = 48;
     A channel's steps in the rack: one cell per sixteenth note of the pattern, grouped by
     beat. Click toggles a step; drag paints the same state across; right-click/drag erases.
     A whole click or drag undoes in one go.
+
+    When the channel's notes in the pattern are more than steps (other pitches, lengths or
+    off-grid timing from the piano roll), it shows them in miniature instead, like FL Studio;
+    clicking that opens the piano roll.
 */
-class ChannelList::StepStrip  : public juce::Component
+class ChannelList::StepStrip  : public juce::Component,
+                               public juce::SettableTooltipClient
 {
 public:
-    StepStrip (Session& s, te::AudioTrack& t) : session (s), track (&t)
+    StepStrip (Session& s, AppActions& a, te::AudioTrack& t) : session (s), actions (a), track (&t)
     {
         setRepaintsOnMouseActivity (false);
         refresh();
@@ -34,19 +39,43 @@ public:
     {
         auto& p = session.project();
         std::vector<bool> now ((size_t) p.getPatternSteps());
+        std::vector<Mini> notesNow;
+        bool stepsOnly = true;
 
-        for (size_t i = 0; i < now.size(); ++i)
-            now[i] = p.isStepOn (*track, (int) i);
+        if (auto* clip = p.getPatternClip (*track))
+        {
+            const auto step = p.getStepLength().inBeats();
+
+            for (auto* n : clip->getSequence().getNotes())
+            {
+                const auto start = n->getStartBeat().inBeats();
+                const auto index = (int) std::round (start / step);
+                notesNow.push_back ({ start, n->getLengthBeats().inBeats(), n->getNoteNumber() });
+
+                if (std::abs (start - index * step) > 1.0e-4 || n->getNoteNumber() != Project::defaultStepNote
+                     || std::abs (n->getLengthBeats().inBeats() - step) > 1.0e-4)
+                    stepsOnly = false;
+                else if (juce::isPositiveAndBelow (index, (int) now.size()))
+                    now[(size_t) index] = true;
+            }
+        }
 
         const auto perBeat = p.getStepsPerBeat();
         const auto perBar = p.getStepsPerBar();
+        const auto beats = p.getPatternLengthBeats();
 
-        if (now != on || perBeat != stepsPerBeat || perBar != stepsPerBar || colour != track->getColour())
+        if (now != on || perBeat != stepsPerBeat || perBar != stepsPerBar || colour != track->getColour()
+             || stepsOnly != showSteps || notesNow != mini || beats != lengthBeats)
         {
             on = std::move (now);
+            mini = std::move (notesNow);
+            showSteps = stepsOnly;
+            lengthBeats = beats;
             stepsPerBeat = perBeat;
             stepsPerBar = perBar;
             colour = track->getColour();
+            setTooltip (showSteps ? juce::String() : "Notes from the piano roll: click to edit them there (F7)");
+            setMouseCursor (showSteps ? juce::MouseCursor::NormalCursor : juce::MouseCursor::PointingHandCursor);
             repaint();
         }
     }
@@ -62,6 +91,73 @@ public:
     }
 
     void paint (juce::Graphics& g) override
+    {
+        if (showSteps)
+            paintSteps (g);
+        else
+            paintPreview (g);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! showSteps)
+        {
+            session.project().setSelectedChannel (track.get());
+            actions.showPianoRoll();
+            return;
+        }
+
+        const auto step = stepAt (e.x);
+
+        if (step < 0)
+            return;
+
+        paintValue = ! e.mods.isPopupMenu() && ! on[(size_t) step];
+        lastStep = step;
+        session.project().beginUndoStep();
+        set (step);
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! showSteps || on.empty())
+            return;
+
+        const auto step = juce::jlimit (0, (int) on.size() - 1, stepAt (juce::jlimit (0, getWidth() - 1, e.x)));
+
+        if (lastStep < 0 || step == lastStep)
+            return;
+
+        // Fill every step the mouse passed over, so a fast drag doesn't skip any.
+        for (int s = juce::jmin (step, lastStep); s <= juce::jmax (step, lastStep); ++s)
+            set (s);
+
+        lastStep = step;
+    }
+
+    void mouseUp (const juce::MouseEvent&) override   { lastStep = -1; }
+
+private:
+    struct Mini
+    {
+        double start, length;
+        int pitch;
+        bool operator== (const Mini& o) const  { return start == o.start && length == o.length && pitch == o.pitch; }
+        bool operator!= (const Mini& o) const  { return ! operator== (o); }
+    };
+
+    Session& session;
+    AppActions& actions;
+    te::AudioTrack::Ptr track;
+    std::vector<bool> on;
+    std::vector<Mini> mini;
+    bool showSteps = true;
+    double lengthBeats = 4.0;
+    int stepsPerBeat = 4, stepsPerBar = 16, playing = -1, lastStep = -1;
+    bool paintValue = true;
+    juce::Colour colour;
+
+    void paintSteps (juce::Graphics& g)
     {
         const auto& c = colours();
 
@@ -89,42 +185,49 @@ public:
         }
     }
 
-    void mouseDown (const juce::MouseEvent& e) override
+    void paintPreview (juce::Graphics& g)
     {
-        const auto step = stepAt (e.x);
+        const auto& c = colours();
+        auto area = getLocalBounds().toFloat().reduced (1.0f, 4.0f);
+        g.setColour (c.control);
+        g.fillRoundedRectangle (area, metrics::radiusSmall);
 
-        if (step < 0)
-            return;
+        // Bar lines.
+        const auto barBeats = lengthBeats / juce::jmax (1.0, (double) on.size() / juce::jmax (1, stepsPerBar));
+        g.setColour (c.separator);
+        for (double b = barBeats; b < lengthBeats - 1.0e-6; b += barBeats)
+            g.fillRect ((float) (area.getX() + area.getWidth() * b / lengthBeats), area.getY(), 1.0f, area.getHeight());
 
-        paintValue = ! e.mods.isPopupMenu() && ! on[(size_t) step];
-        lastStep = step;
-        session.project().beginUndoStep();
-        set (step);
+        int lowest = 127, highest = 0;
+        for (auto& n : mini)
+        {
+            lowest = juce::jmin (lowest, n.pitch);
+            highest = juce::jmax (highest, n.pitch);
+        }
+
+        const auto inner = area.reduced (2.0f, 4.0f);
+        const auto range = (float) juce::jmax (12, highest - lowest + 1);
+        const auto rowH = juce::jmax (1.5f, inner.getHeight() / range);
+        const auto bottomPitch = (float) lowest - (range - (float) (highest - lowest + 1)) * 0.5f;
+        g.setColour (colour);
+
+        for (auto& n : mini)
+        {
+            if (n.start >= lengthBeats)
+                continue;
+
+            const auto x = inner.getX() + inner.getWidth() * (float) (n.start / lengthBeats);
+            const auto w = juce::jmax (2.0f, inner.getWidth() * (float) (juce::jmin (n.length, lengthBeats - n.start) / lengthBeats) - 1.0f);
+            const auto y = inner.getBottom() - ((float) n.pitch - bottomPitch + 1.0f) * inner.getHeight() / range;
+            g.fillRoundedRectangle (x, y, w, rowH, 1.0f);
+        }
+
+        if (playing >= 0 && ! on.empty())
+        {
+            g.setColour (c.textPrimary.withAlpha (0.6f));
+            g.fillRect (inner.getX() + inner.getWidth() * (float) playing / (float) on.size(), area.getY(), 1.5f, area.getHeight());
+        }
     }
-
-    void mouseDrag (const juce::MouseEvent& e) override
-    {
-        const auto step = juce::jlimit (0, (int) on.size() - 1, stepAt (juce::jlimit (0, getWidth() - 1, e.x)));
-
-        if (lastStep < 0 || step == lastStep)
-            return;
-
-        // Fill every step the mouse passed over, so a fast drag doesn't skip any.
-        for (int s = juce::jmin (step, lastStep); s <= juce::jmax (step, lastStep); ++s)
-            set (s);
-
-        lastStep = step;
-    }
-
-    void mouseUp (const juce::MouseEvent&) override   { lastStep = -1; }
-
-private:
-    Session& session;
-    te::AudioTrack::Ptr track;
-    std::vector<bool> on;
-    int stepsPerBeat = 4, stepsPerBar = 16, playing = -1, lastStep = -1;
-    bool paintValue = true;
-    juce::Colour colour;
 
     float cellWidth() const     { return on.empty() ? 0.0f : (float) getWidth() / (float) on.size(); }
 
@@ -132,6 +235,9 @@ private:
     {
         if (! juce::isPositiveAndBelow (step, (int) on.size()))
             return {};
+
+        if (! showSteps)
+            return getLocalBounds();
 
         const auto w = cellWidth();
         // A wider gap at each bar line, so bars read at a glance.
@@ -162,7 +268,7 @@ private:
 class ChannelList::Row  : public juce::Component
 {
 public:
-    Row (ChannelList& o, te::AudioTrack& t) : owner (o), track (&t), steps (o.session, t)
+    Row (ChannelList& o, te::AudioTrack& t) : owner (o), track (&t), steps (o.session, o.actions, t)
     {
         muteButton.setClickingTogglesState (false);
         muteButton.setOnColour (colours().warning);
@@ -409,6 +515,7 @@ private:
         auto* instrument = project().getInstrument (*track);
         m.addItem ("Show Instrument Window", instrument != nullptr && TuneUIBehaviour::hasEditor (*instrument),
                    false, [this] { openInstrument(); });
+        m.addItem ("Piano Roll", [this] { project().setSelectedChannel (track.get()); owner.actions.showPianoRoll(); });
         m.addItem ("Rename", [this] { startRenaming(); });
         m.addSubMenu ("Colour", colourMenu);
         m.addSeparator();

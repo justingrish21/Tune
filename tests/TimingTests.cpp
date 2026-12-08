@@ -16,8 +16,8 @@ TEST_CASE ("New projects start at 120 BPM in 4/4 with a one-bar pattern loop", "
     CHECK (p->getBpm() == 120.0);
     CHECK (p->getTimeSigNumerator() == 4);
     CHECK (p->getTimeSigDenominator() == 4);
-    CHECK (p->getLoopBars() == Project::defaultLoopBars);
-    CHECK (Project::defaultLoopBars == 1);
+    CHECK (p->getLoopBars() == Project::defaultPatternBars);
+    CHECK (Project::defaultPatternBars == 1);
     CHECK_THAT (loopEndSeconds (*p), WithinAbs (2.0, 1.0e-6));
 }
 

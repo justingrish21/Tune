@@ -8,12 +8,11 @@
 namespace tune::ui
 {
 TransportBar::TransportBar (Session& s, juce::ApplicationCommandManager& cm)
-    : session (s), commands (cm)
+    : session (s), commands (cm), patternSelector (s, cm)
 {
     setOpaque (true);
 
     playButton.onClick          = [this] { invoke (commands::playStop); };
-    loopButton.onClick          = [this] { invoke (commands::toggleLoop); };
     metronomeButton.onClick     = [this] { invoke (commands::toggleMetronome); };
     undoButton.onClick          = [this] { invoke (commands::undo); };
     redoButton.onClick          = [this] { invoke (commands::redo); };
@@ -22,7 +21,7 @@ TransportBar::TransportBar (Session& s, juce::ApplicationCommandManager& cm)
     appearanceButton.onClick    = [this] { invoke (commands::toggleAppearance); };
     settingsButton.onClick      = [this] { invoke (commands::showAudioSettings); };
 
-    for (auto* b : { &playButton, &loopButton, &metronomeButton, &undoButton, &redoButton,
+    for (auto* b : { &playButton, &metronomeButton, &undoButton, &redoButton,
                      &browserButton, &inspectorButton, &appearanceButton, &settingsButton })
         addAndMakeVisible (b);
 
@@ -60,11 +59,12 @@ TransportBar::TransportBar (Session& s, juce::ApplicationCommandManager& cm)
     };
     denominatorField.onEditStart = [this] { session.project().beginUndoStep(); };
 
-    // Loop length
-    loopBarsField.setRange (1, 256, 1, 1);
+    // The current pattern's length
+    addAndMakeVisible (patternSelector);
+    loopBarsField.setRange (1, Project::maxPatternBars, 1, 1);
     loopBarsField.format = [] (double v) { return juce::String ((int) v) + ((int) v == 1 ? " bar" : " bars"); };
     loopBarsField.setTextWidthHint ("000 bars");
-    loopBarsField.setTooltip ("Pattern length: the steps in the channel rack, and the loop");
+    loopBarsField.setTooltip ("Pattern length: the steps in the channel rack, and the loop while it plays");
     loopBarsField.getValue = [this] { return (double) session.project().getLoopBars(); };
     loopBarsField.setValue = [this] (double v) { session.project().setLoopBars ((int) v); };
     loopBarsField.onEditStart = [this] { session.project().beginUndoStep(); };
@@ -111,7 +111,6 @@ void TransportBar::setCommandTooltip (IconButton& b, int commandID)
 void TransportBar::updateTooltips()
 {
     setCommandTooltip (playButton, commands::playStop);
-    setCommandTooltip (loopButton, commands::toggleLoop);
     setCommandTooltip (metronomeButton, commands::toggleMetronome);
     setCommandTooltip (undoButton, commands::undo);
     setCommandTooltip (redoButton, commands::redo);
@@ -162,11 +161,9 @@ void TransportBar::refreshButtons()
 
     playButton.setIcon (playing ? "square" : "play");
     playButton.setToggleState (playing, juce::dontSendNotification);
-    loopButton.setToggleState (p.isLoopEnabled(), juce::dontSendNotification);
     metronomeButton.setToggleState (p.isMetronomeEnabled(), juce::dontSendNotification);
     undoButton.setEnabled (p.canUndo());
     redoButton.setEnabled (p.canRedo());
-    loopBarsField.setAlpha (p.isLoopEnabled() ? 1.0f : 0.55f);
     appearanceButton.setIcon (Theme::get().getAppearance() == Appearance::dark ? "sun" : "moon");
 }
 
@@ -231,7 +228,8 @@ void TransportBar::paint (juce::Graphics& g)
     g.setColour (c.textTertiary);
     g.drawText ("BPM", bpmCaption, juce::Justification::centred, false);
     g.drawText ("TIME", sigCaption, juce::Justification::centred, false);
-    g.drawText ("LOOP", loopCaption, juce::Justification::centred, false);
+    g.drawText ("PATTERN", patternCaption, juce::Justification::centred, false);
+    g.drawText ("LENGTH", loopCaption, juce::Justification::centred, false);
 
     g.setColour (c.textSecondary);
     g.setFont (fonts::medium (fonts::body));
@@ -280,8 +278,10 @@ void TransportBar::resized()
     sigCaption = captionFor (num.getUnion (den));
     r.removeFromLeft (metrics::m);
 
-    loopButton.setBounds (r.removeFromLeft (30).withSizeKeepingCentre (30, 30));
-    r.removeFromLeft (2);
+    auto pattern = r.removeFromLeft (patternSelector.getIdealWidth()).withY (fieldY).withHeight (fieldH);
+    patternSelector.setBounds (pattern);
+    patternCaption = captionFor (pattern);
+    r.removeFromLeft (metrics::s);
     auto loop = r.removeFromLeft (loopBarsField.getIdealWidth()).withY (fieldY).withHeight (fieldH);
     loopBarsField.setBounds (loop);
     loopCaption = captionFor (loop);

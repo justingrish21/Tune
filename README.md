@@ -3,17 +3,25 @@
 A free, cross-platform digital audio workstation for Windows and macOS, with an
 FL Studio-style workflow and a clean, Apple-like design.
 
-> Early development. Phases 1 and 2 are done: the app shell, VST3/AU plugin hosting,
-> a channel list with an effect chain per channel, and playing instruments from the
-> computer keyboard or a MIDI keyboard. There is no sequencer, piano roll or recording yet.
+> Early development. Phases 1 to 3 are done: the app shell, VST3/AU plugin hosting with
+> an effect chain per channel, FL Studio-style patterns with a channel rack step sequencer
+> and a piano roll. The playlist (arranging patterns into a song), mixer and recording
+> come next.
 
 ## What works now
 
-- Transport: play/stop, tempo, time signature, loop length, metronome, CPU meter, master meter.
+- Transport: play/stop, tempo, time signature, pattern selector and length, metronome, CPU
+  meter, master meter.
 - Plugins: out-of-process VST3 scanning (AU too on the Mac), a searchable browser with
   favourites, a plugin manager (enable/disable, folders, blocked plugins).
 - Channels: add an instrument, then up to ten effects; volume, pan, mute, solo, meters,
   rename, colour, drag to reorder effects, bypass, plugin windows, latency compensation.
+- Patterns: as many as you like; new, clone, rename, colour, delete, switch while playing.
+  The current pattern loops.
+- Channel rack: a sixteenth-note step sequencer per channel; channels with piano-roll notes
+  show them in miniature.
+- Piano roll: draw, move, resize, delete and select notes, velocity lane, snap, zoom,
+  transpose, nudge, cut/copy/paste, duplicate, quantize; the keys play the channel.
 - Play the selected channel from the computer keyboard (FL's layout) or any MIDI input.
 - Projects: new, open, save, undo/redo, autosave and crash recovery.
 - Dark and light appearance with a choice of accent colour.

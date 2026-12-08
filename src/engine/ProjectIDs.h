@@ -1,0 +1,26 @@
+#pragma once
+
+#include "TracktionIncludes.h"
+
+/** Names of Tune's own state inside a project (the TUNE tree in the Edit). Internal to
+    the Project implementation. */
+namespace tune::ids
+{
+    inline const juce::Identifier TUNE ("TUNE");
+    inline const juce::Identifier version ("version");
+    inline const juce::Identifier songLoop ("songLoop");
+    inline const juce::Identifier loopBars ("loopBars");          // version 1: the one pattern's length
+
+    inline const juce::Identifier PATTERNS ("PATTERNS");
+    inline const juce::Identifier PATTERN ("PATTERN");
+    inline const juce::Identifier current ("current");
+    inline const juce::Identifier nextId ("nextId");
+    inline const juce::Identifier id ("id");
+    inline const juce::Identifier name ("name");
+    inline const juce::Identifier colour ("colour");
+    inline const juce::Identifier bars ("bars");
+
+    /// On a channel's MIDI clip: the id of the pattern it holds notes for. (Version 1 wrote
+    /// true here for its single pattern, which reads back as id 1.)
+    inline const juce::Identifier tunePattern ("tunePattern");
+}

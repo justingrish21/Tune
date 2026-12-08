@@ -1,17 +1,10 @@
 #include "Project.h"
+#include "ProjectIDs.h"
 #include "TuneEngine.h"
 #include "PluginCatalog.h"
 
 namespace tune
 {
-namespace ids
-{
-    static const juce::Identifier TUNE ("TUNE");
-    static const juce::Identifier version ("version");
-    static const juce::Identifier loopBars ("loopBars");
-    static const juce::Identifier tunePattern ("tunePattern"); // marks a channel's pattern clip
-}
-
 static const juce::Colour channelColours[] =
 {
     juce::Colour (0xff5e9cff), juce::Colour (0xffb98aff), juce::Colour (0xffff7aa8), juce::Colour (0xffff9f5a),
@@ -96,8 +89,11 @@ Project::Project (TuneEngine& e, std::unique_ptr<te::Edit> ed, juce::File f)
 
     initialiseTuneState();
     ensureMasterMeter();
-    updateLoopRange();
-    syncPatternClips();
+
+    // Patterns always loop; song-mode looping is Tune's own setting (isLoopEnabled()).
+    edit->getTransport().looping = true;
+    syncTimeline();
+    edit->getTransport().setPosition (getPatternTimeRange (getCurrentPattern()).getStart());
 
     if (auto channels = getChannels(); ! channels.isEmpty())
         selectedChannelID = channels.getFirst()->itemID;
@@ -122,8 +118,11 @@ Project::~Project()
 void Project::initialiseTuneState()
 {
     tuneState = edit->state.getOrCreateChildWithName (ids::TUNE, nullptr);
-    tuneState.setProperty (ids::version, 1, nullptr);
-    loopBars.referTo (tuneState, ids::loopBars, nullptr, defaultLoopBars);
+    initialisePatterns();
+    tuneState.setProperty (ids::version, 2, nullptr);
+
+    if (! tuneState.hasProperty (ids::songLoop))
+        tuneState.setProperty (ids::songLoop, true, nullptr);
 }
 
 void Project::ensureMasterMeter()
@@ -166,6 +165,7 @@ bool Project::writeTo (const juce::File& target)
     // lands after the save and marks the project edited again.
     edit->getUndoManager().dispatchPendingMessages();
     flushPluginState();
+    storeCurrentPattern();
     auto xml = edit->state.createXml();
 
     if (xml == nullptr || ! target.getParentDirectory().createDirectory())
@@ -186,7 +186,15 @@ bool Project::writeTo (const juce::File& target)
 std::unique_ptr<juce::XmlElement> Project::createSnapshot()
 {
     flushPluginState();
+    storeCurrentPattern();
     return edit->state.createXml();
+}
+
+void Project::storeCurrentPattern()
+{
+    // Which pattern is current is saved, but choosing one isn't an edit.
+    const juce::ScopedValueSetter<bool> svs (ignoreTreeChanges, true);
+    patternsState.setProperty (ids::current, getCurrentPattern(), nullptr);
 }
 
 void Project::flushPluginState()
@@ -206,15 +214,21 @@ void Project::redo()            { edit->redo(); }
 //==============================================================================
 void Project::play()
 {
-    edit->getTransport().play (false);
+    auto& transport = edit->getTransport();
+    const auto range = getPatternTimeRange (getCurrentPattern());
+
+    if (! range.containsInclusive (transport.getPosition()))
+        transport.setPosition (range.getStart());
+
+    transport.play (false);
 }
 
 void Project::stop()
 {
-    // Like FL Studio: stopping returns the playhead to the start.
+    // Like FL Studio: stopping returns the playhead to the start (of the pattern).
     auto& transport = edit->getTransport();
     transport.stop (false, false);
-    transport.setPosition (te::TimePosition());
+    transport.setPosition (getPatternTimeRange (getCurrentPattern()).getStart());
 }
 
 void Project::togglePlay()
@@ -230,12 +244,13 @@ bool Project::isPlaying() const
 
 double Project::getPositionSeconds() const
 {
-    return edit->getTransport().getPosition().inSeconds();
+    const auto start = getPatternTimeRange (getCurrentPattern()).getStart();
+    return juce::jmax (0.0, (edit->getTransport().getPosition() - start).inSeconds());
 }
 
 void Project::returnToStart()
 {
-    edit->getTransport().setPosition (te::TimePosition());
+    edit->getTransport().setPosition (getPatternTimeRange (getCurrentPattern()).getStart());
 }
 
 double Project::getBpm() const
@@ -269,151 +284,12 @@ void Project::setTimeSignature (int numerator, int denominator)
 
 bool Project::isLoopEnabled() const
 {
-    return edit->getTransport().looping.get();
+    return tuneState.getProperty (ids::songLoop, true);
 }
 
 void Project::setLoopEnabled (bool shouldLoop)
 {
-    updateLoopRange();
-    edit->getTransport().looping = shouldLoop;
-}
-
-int Project::getLoopBars() const
-{
-    return loopBars.get();
-}
-
-void Project::setLoopBars (int bars)
-{
-    loopBars = juce::jlimit (1, 256, bars);
-    updateLoopRange();
-}
-
-void Project::updateLoopRange()
-{
-    auto end = edit->tempoSequence.toTime (te::tempo::BarsAndBeats { loopBars.get(), {} });
-    edit->getTransport().setLoopRange ({ te::TimePosition(), end });
-}
-
-//==============================================================================
-int Project::getStepsPerBar() const
-{
-    return juce::jmax (1, getTimeSigNumerator() * 16 / getTimeSigDenominator());
-}
-
-int Project::getStepsPerBeat() const
-{
-    return juce::jmax (1, 16 / getTimeSigDenominator());
-}
-
-te::BeatDuration Project::getStepLength() const
-{
-    const auto barLength = edit->tempoSequence.toBeats (te::tempo::BarsAndBeats { 1, {} }) - te::BeatPosition();
-    return te::BeatDuration::fromBeats (barLength.inBeats() / getStepsPerBar());
-}
-
-te::MidiClip* Project::getPatternClip (te::AudioTrack& track) const
-{
-    for (auto* clip : track.getClips())
-        if (auto* midi = dynamic_cast<te::MidiClip*> (clip))
-            if (midi->state.getProperty (ids::tunePattern))
-                return midi;
-
-    return nullptr;
-}
-
-te::MidiClip* Project::getOrCreatePatternClip (te::AudioTrack& track)
-{
-    if (auto* existing = getPatternClip (track))
-        return existing;
-
-    const auto end = edit->tempoSequence.toTime (te::tempo::BarsAndBeats { loopBars.get(), {} });
-    auto clip = track.insertMIDIClip ("Pattern", { te::TimePosition(), end }, nullptr);
-
-    if (clip == nullptr)
-        return nullptr;
-
-    clip->state.setProperty (ids::tunePattern, true, &edit->getUndoManager());
-    return clip.get();
-}
-
-void Project::syncPatternClips()
-{
-    // A pattern clip spans exactly the pattern (the loop), so its length follows the loop
-    // length, tempo and time signature. It's derived state, written without the undo manager:
-    // this also runs while an undo is being performed, when the undo manager refuses changes.
-    const auto end = edit->tempoSequence.toTime (te::tempo::BarsAndBeats { loopBars.get(), {} });
-
-    for (auto* track : getChannels())
-    {
-        if (auto* clip = getPatternClip (*track))
-        {
-            auto& s = clip->state;
-
-            if ((double) s.getProperty (te::IDs::start) != 0.0)       s.setProperty (te::IDs::start, 0.0, nullptr);
-            if ((double) s.getProperty (te::IDs::offset) != 0.0)      s.setProperty (te::IDs::offset, 0.0, nullptr);
-            if (std::abs ((double) s.getProperty (te::IDs::length) - end.inSeconds()) > 1.0e-9)
-                s.setProperty (te::IDs::length, end.inSeconds(), nullptr);
-        }
-    }
-}
-
-static bool startsOnStep (const te::MidiNote& n, te::BeatPosition stepStart)
-{
-    return std::abs ((n.getStartBeat() - stepStart).inBeats()) < 1.0e-4;
-}
-
-bool Project::isStepOn (te::AudioTrack& track, int step) const
-{
-    auto* clip = getPatternClip (track);
-
-    if (clip == nullptr)
-        return false;
-
-    const auto start = te::BeatPosition::fromBeats (step * getStepLength().inBeats());
-
-    for (auto* n : clip->getSequence().getNotes())
-        if (startsOnStep (*n, start))
-            return true;
-
-    return false;
-}
-
-void Project::setStep (te::AudioTrack& track, int step, bool on)
-{
-    if (! juce::isPositiveAndBelow (step, getPatternSteps()) || on == isStepOn (track, step))
-        return;
-
-    auto* um = &edit->getUndoManager();
-    const auto start = te::BeatPosition::fromBeats (step * getStepLength().inBeats());
-
-    if (on)
-    {
-        if (auto* clip = getOrCreatePatternClip (track))
-            clip->getSequence().addNote (defaultStepNote, start, getStepLength(), defaultStepVelocity, 0, um);
-
-        return;
-    }
-
-    if (auto* clip = getPatternClip (track))
-    {
-        auto& sequence = clip->getSequence();
-        const auto notes = sequence.getNotes(); // a copy: removing changes the list
-
-        for (auto* n : notes)
-            if (startsOnStep (*n, start))
-                sequence.removeNote (*n, um);
-    }
-}
-
-int Project::getPlayingStep() const
-{
-    if (! isPlaying())
-        return -1;
-
-    const auto beat = edit->tempoSequence.toBeats (edit->getTransport().getPosition());
-    const auto step = (int) std::floor (beat.inBeats() / getStepLength().inBeats() + 1.0e-6);
-    return juce::isPositiveAndBelow (step, getPatternSteps()) ? step : -1;
+    tuneState.setProperty (ids::songLoop, shouldLoop, nullptr);
 }
 
 bool Project::isMetronomeEnabled() const
@@ -429,7 +305,7 @@ void Project::setMetronomeEnabled (bool shouldBeOn)
 std::pair<int, double> Project::getBarAndBeat() const
 {
     auto bb = edit->tempoSequence.toBarsAndBeats (edit->getTransport().getPosition());
-    return { bb.bars, bb.beats.inBeats() };
+    return { juce::jmax (0, bb.bars - getPatternStartBar (getCurrentPattern())), bb.beats.inBeats() };
 }
 
 //==============================================================================
@@ -688,30 +564,40 @@ void Project::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Ident
         return;
 
     if (tree.hasType (te::IDs::TRANSPORT))
-    {
-        if (property == te::IDs::looping)
-        {
-            transportDirty = true;
-            triggerAsyncUpdate();
-        }
-
-        return; // play position etc. are not project edits
-    }
+        return; // play position, loop points etc. are not project edits
 
     ++changeCounter;
 
-    if (tree.hasType (te::IDs::TEMPO) || tree.hasType (te::IDs::TIMESIG)
-         || tree.hasType (ids::TUNE) || tree.hasType (te::IDs::CLICKTRACK))
+    if (tree.hasType (te::IDs::TEMPO) || tree.hasType (te::IDs::TIMESIG))
     {
-        // The loop and the pattern clips follow tempo, time signature and loop length. (Undo
-        // and redo only change the stored values, so this is where they catch up.)
-        if (tree.hasType (te::IDs::TEMPO) || tree.hasType (te::IDs::TIMESIG))
-            updateLoopRange();
-
-        if (tree.hasType (te::IDs::TEMPO) || tree.hasType (te::IDs::TIMESIG) || property == ids::loopBars)
-            syncPatternClips();
-
+        // Pattern slots follow tempo and time signature. (Undo and redo only change the
+        // stored values, so this is where the derived positions catch up.)
+        syncTimeline();
+        transportDirty = notesDirty = true;
+    }
+    else if (tree.hasType (ids::TUNE) || tree.hasType (te::IDs::CLICKTRACK))
+    {
         transportDirty = true;
+    }
+    else if (tree.hasType (ids::PATTERN))
+    {
+        if (property == ids::bars)
+        {
+            syncTimeline();
+            transportDirty = notesDirty = true;
+        }
+
+        patternsDirty = true;
+    }
+    else if (tree.hasType (ids::PATTERNS))
+    {
+        return; // the next free id
+    }
+    else if (tree.hasType (te::IDs::MIDICLIP) && property == ids::tunePattern)
+    {
+        // A redo brings a pattern clip back before its pattern id.
+        syncTimeline();
+        notesDirty = true;
     }
     else if (tree.hasType (te::IDs::NOTE))
     {
@@ -743,16 +629,25 @@ void Project::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& chi
 
     ++changeCounter;
 
-    if (isNoteData (parent, child))
+    if (parent.hasType (ids::PATTERNS))
     {
-        // A redo can bring back a pattern clip with the length it had when it was removed.
+        syncTimeline();
+        patternsDirty = notesDirty = transportDirty = true;
+    }
+    else if (isNoteData (parent, child))
+    {
+        // A redo can bring back a pattern clip positioned for an old tempo or layout.
         if (child.hasType (te::IDs::MIDICLIP))
-            syncPatternClips();
+            syncTimeline();
 
         notesDirty = true;
     }
     else
     {
+        // Likewise a channel brought back by an undo, with its clips.
+        if (child.hasType (te::IDs::TRACK))
+            syncTimeline();
+
         structureDirty = true;
     }
 
@@ -765,7 +660,17 @@ void Project::valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree& c
         return;
 
     ++changeCounter;
-    (isNoteData (parent, child) ? notesDirty : structureDirty) = true;
+
+    if (parent.hasType (ids::PATTERNS))
+    {
+        syncTimeline(); // the current pattern may be gone
+        patternsDirty = notesDirty = transportDirty = true;
+    }
+    else
+    {
+        (isNoteData (parent, child) ? notesDirty : structureDirty) = true;
+    }
+
     triggerAsyncUpdate();
 }
 
@@ -775,7 +680,17 @@ void Project::valueTreeChildOrderChanged (juce::ValueTree& parent, int, int)
         return;
 
     ++changeCounter;
-    structureDirty = true;
+
+    if (parent.hasType (ids::PATTERNS))
+    {
+        syncTimeline();
+        patternsDirty = true;
+    }
+    else
+    {
+        structureDirty = true;
+    }
+
     triggerAsyncUpdate();
 }
 
@@ -795,6 +710,9 @@ void Project::handleAsyncUpdate()
 
     if (std::exchange (structureDirty, false))
         listeners.call ([] (Listener& l) { l.projectStructureChanged(); });
+
+    if (std::exchange (patternsDirty, false))
+        listeners.call ([] (Listener& l) { l.projectPatternsChanged(); });
 
     if (std::exchange (transportDirty, false))
         listeners.call ([] (Listener& l) { l.projectTransportSettingsChanged(); });

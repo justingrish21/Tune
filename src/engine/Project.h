@@ -11,9 +11,9 @@ class TuneEngine;
 
     The Edit's ValueTree is the single source of truth. Every user edit goes through the
     Edit's UndoManager, so undo/redo covers everything that is saved in the project
-    (tempo, time signature, channels, plugins, plugin order, volume, pan, mute, solo, names).
-    Transport state (play position, loop on/off, metronome on/off) is not undoable,
-    matching Tracktion and most DAWs.
+    (tempo, time signature, channels, plugins, plugin order, volume, pan, mute, solo, names,
+    patterns and their notes). Transport state (play position, loop on/off, metronome on/off)
+    and which pattern is current are not undoable, matching FL Studio.
 
     Message thread only.
 */
@@ -23,7 +23,8 @@ class Project  : private juce::ValueTree::Listener,
 public:
     static constexpr const char* fileExtension = ".tune";
     static constexpr int maxEffectSlots = 10;
-    static constexpr int defaultLoopBars = 1;  // the pattern length; FL starts at one bar
+    static constexpr int defaultPatternBars = 1;  // FL starts patterns at one bar
+    static constexpr int maxPatternBars = 256;
 
     /// A new, empty, untitled project.
     static std::unique_ptr<Project> createNew (TuneEngine&);
@@ -71,6 +72,7 @@ public:
     void stop();
     void togglePlay();
     bool isPlaying() const;
+    /// The play position in seconds from the start of the current pattern.
     double getPositionSeconds() const;
     void returnToStart();
 
@@ -80,15 +82,16 @@ public:
     int getTimeSigDenominator() const;
     void setTimeSignature (int numerator, int denominator);
 
+    /// Song-mode looping (arrives with the playlist). Patterns always loop, as in FL
+    /// Studio's pattern mode. Saved with the project; not undoable.
     bool isLoopEnabled() const;
     void setLoopEnabled (bool);
-    int getLoopBars() const;
-    void setLoopBars (int);
 
     bool isMetronomeEnabled() const;
     void setMetronomeEnabled (bool);
 
-    /// The current bar (0-based) and beats into that bar for the play position.
+    /// The current bar (0-based) and beats into that bar for the play position, counted
+    /// from the start of the current pattern.
     std::pair<int, double> getBarAndBeat() const;
 
     //==============================================================================
@@ -101,7 +104,7 @@ public:
     void removeChannel (te::AudioTrack&);
     void renameChannel (te::AudioTrack&, const juce::String&);
     void setChannelColour (te::AudioTrack&, juce::Colour);
-    /// The colours new channels cycle through (also offered in the channel colour menu).
+    /// The colours new channels and patterns cycle through (also offered in colour menus).
     static juce::Array<juce::Colour> getChannelPalette();
 
     /// Channel fader in dB (Tracktion's fader law, -inf..+6 dB) and pan -1..1. Undoable.
@@ -125,10 +128,43 @@ public:
     void setSelectedChannel (te::AudioTrack*);
 
     //==============================================================================
-    /// The pattern (phase 3: one per project). Each channel's notes live in one MIDI clip on
-    /// its track, made on first use, starting at the project start and exactly as long as the
-    /// loop (getLoopBars()), which is the pattern length. The step sequencer edits that clip in
-    /// sixteenth-note steps; the piano roll edits the same clip freely.
+    /** Patterns, as in FL Studio. A pattern holds notes for any of the channels; the
+        channel rack and the piano roll edit the current pattern, and playing loops it.
+
+        Patterns are listed in the PATTERNS tree inside the project (id, name, colour,
+        length in bars). A channel's notes for a pattern live in a MIDI clip on its track,
+        made on first use and marked with the pattern's id. Each pattern has its own stretch
+        of the timeline (its slot), laid out one after another, so switching patterns only
+        moves the loop. Slot positions follow tempo, time signature and pattern lengths:
+        they are derived, kept in step by syncTimeline() and never go through the undo manager.
+    */
+    juce::Array<int> getPatternIds() const;          // in list order
+    int getNumPatterns() const;
+    /// The pattern being edited and played; always a valid id.
+    int getCurrentPattern() const;
+    void setCurrentPattern (int id);
+    /// Selects the pattern delta places up or down the list (wrapping).
+    void selectAdjacentPattern (int delta);
+
+    juce::String getPatternName (int id) const;
+    void renamePattern (int id, const juce::String&);
+    juce::Colour getPatternColour (int id) const;
+    void setPatternColour (int id, juce::Colour);
+    int getPatternBars (int id) const;
+    void setPatternBars (int id, int bars);
+
+    /// Adds an empty pattern at the end of the list and makes it current. Returns its id.
+    int addPattern();
+    /// Copies a pattern (notes, length, colour) to just after it and makes the copy current.
+    int clonePattern (int id);
+    /// The last pattern can't be deleted.
+    bool canDeletePattern() const               { return getNumPatterns() > 1; }
+    void deletePattern (int id);
+
+    /// The current pattern's length (the transport's pattern-length field).
+    int getLoopBars() const                     { return getPatternBars (getCurrentPattern()); }
+    void setLoopBars (int bars)                 { setPatternBars (getCurrentPattern(), bars); }
+
     static constexpr int defaultStepNote = 60;   // C5 in FL naming
     static constexpr int defaultStepVelocity = 100;
 
@@ -138,16 +174,32 @@ public:
     int getStepsPerBeat() const;
     int getPatternSteps() const                 { return getStepsPerBar() * getLoopBars(); }
     te::BeatDuration getStepLength() const;
+    double getBeatsPerBar() const;
+    /// The current pattern's length in beats.
+    double getPatternLengthBeats() const        { return getBeatsPerBar() * getLoopBars(); }
 
-    /// The channel's pattern clip, or null if it has none yet.
-    te::MidiClip* getPatternClip (te::AudioTrack&) const;
+    /// The channel's clip for a pattern (the current one by default), or null if it has none.
+    te::MidiClip* getPatternClip (te::AudioTrack&, int patternId) const;
+    te::MidiClip* getPatternClip (te::AudioTrack& t) const { return getPatternClip (t, getCurrentPattern()); }
+
     /// A step is on when a note starts exactly on it.
     bool isStepOn (te::AudioTrack&, int step) const;
     /// Turns a step on (adds a step-long note at defaultStepNote) or off (removes the notes
     /// starting on it). Undoable; begin an undo step first.
     void setStep (te::AudioTrack&, int step, bool on);
+
+    /// Edits a channel's notes in the current pattern: makes its clip if needed, then calls fn
+    /// with the notes (in beats from the pattern start) and the undo manager to pass to every
+    /// change. Lengthens the pattern to fit notes that end past it. Begin an undo step first.
+    void editPatternNotes (te::AudioTrack&, const std::function<void (te::MidiList&, juce::UndoManager&)>& fn);
+
+    /// Beats into the current pattern at the play position, or -1 when stopped.
+    double getPatternPlayBeat() const;
     /// The step under the play position, or -1 when stopped.
     int getPlayingStep() const;
+
+    /// A pattern's stretch of the timeline (the loop while it's current).
+    te::TimeRange getPatternTimeRange (int id) const;
 
     /// Peak level meter on the master output.
     te::LevelMeasurer* getMasterMeter() const;
@@ -158,12 +210,14 @@ public:
         virtual ~Listener() = default;
         /// Channels were added, removed, reordered or renamed, or plugins changed.
         virtual void projectStructureChanged() {}
-        /// Tempo, time signature, loop or metronome changed.
+        /// Tempo, time signature, loop, metronome or the current pattern's length changed.
         virtual void projectTransportSettingsChanged() {}
         /// The selected channel changed.
         virtual void projectSelectionChanged() {}
-        /// Notes in a pattern were added, removed or changed.
+        /// Notes in a pattern were added, removed or changed, or another pattern became current.
         virtual void projectNotesChanged() {}
+        /// Patterns were added, removed, renamed, recoloured or resized, or another became current.
+        virtual void projectPatternsChanged() {}
     };
 
     void addListener (Listener* l)      { listeners.add (l); }
@@ -175,21 +229,26 @@ private:
     TuneEngine& tuneEngine;
     std::unique_ptr<te::Edit> edit;
     juce::File file;
-    juce::ValueTree tuneState;
-    juce::CachedValue<int> loopBars;
+    juce::ValueTree tuneState, patternsState;
+    int currentPatternId = 0, currentPatternIndex = 0;
     te::EditItemID selectedChannelID;
     te::Plugin::Ptr masterMeterPlugin;
     juce::uint64 changeCounter = 0, savedChangeCounter = 0;
     bool ignoreTreeChanges = false;
     bool forceUnsaved = false;
-    bool structureDirty = false, transportDirty = false, selectionDirty = false, notesDirty = false;
+    bool structureDirty = false, transportDirty = false, selectionDirty = false, notesDirty = false,
+         patternsDirty = false;
     juce::ListenerList<Listener> listeners;
 
     void initialiseTuneState();
+    void initialisePatterns();
     void ensureMasterMeter();
-    void updateLoopRange();
-    void syncPatternClips();
-    te::MidiClip* getOrCreatePatternClip (te::AudioTrack&);
+    void syncTimeline();
+    void storeCurrentPattern();
+    juce::ValueTree findPattern (int id) const;
+    int getPatternStartBar (int id) const;
+    juce::String makeUniquePatternName() const;
+    te::MidiClip* getOrCreatePatternClip (te::AudioTrack&, int patternId);
     void flushPluginState();
     bool shouldIgnore (const juce::ValueTree&) const;
     bool writeTo (const juce::File&);

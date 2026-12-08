@@ -34,7 +34,28 @@ enum : int
     toggleMute,
     toggleSolo,
 
+    // Patterns
+    newPattern,
+    clonePattern,
+    renamePattern,
+    deletePattern,
+    nextPattern,
+    previousPattern,
+
+    // Notes (piano roll)
+    selectAllNotes,
+    cutNotes,
+    copyNotes,
+    pasteNotes,
+    duplicateNotes,
+    quantizeNotes,
+    deleteNotes,
+
     // View
+    toggleChannelRack,
+    togglePianoRoll,
+    zoomIn,
+    zoomOut,
     toggleBrowser,
     toggleInspector,
     findPlugin,

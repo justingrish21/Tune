@@ -23,6 +23,8 @@ struct AppActions
 
     virtual void showPluginManager() = 0;
     virtual void startRenamingSelectedChannel() = 0;
+    /// Shows the piano roll (for the selected channel) and gives it the keyboard.
+    virtual void showPianoRoll() = 0;
 
     /// A short message in the status bar.
     virtual void flash (const juce::String&) = 0;

@@ -1,0 +1,137 @@
+#pragma once
+
+#include "app/Session.h"
+#include "app/AppActions.h"
+
+namespace tune::ui
+{
+/**
+    The piano roll (FL Studio's): the selected channel's notes in the current pattern.
+
+    Click empty space to draw a note (as long as the last one touched) and drag it into
+    place; drag a note to move it, or its right edge to resize it; right-click or
+    right-drag deletes; Ctrl/Cmd-drag selects with a rubber band, Shift-click adds to the
+    selection. Up/Down transpose the selection (Shift: an octave), Left/Right nudge it by
+    the snap. The keys on the left play the channel; the lane at the bottom sets velocity.
+    Commands (select all, cut/copy/paste, duplicate, quantize, delete, zoom) come from the
+    main window's Edit and View menus.
+*/
+class PianoRoll  : public juce::Component,
+                   private Session::Listener,
+                   private Project::Listener,
+                   private juce::ScrollBar::Listener
+{
+public:
+    PianoRoll (Session&, AppActions&);
+    ~PianoRoll() override;
+
+    bool hasChannel() const;
+    bool hasNotes() const;
+    bool hasSelection() const;
+    static bool canPaste();
+
+    void selectAll();
+    void deleteSelected();
+    void copySelected();
+    void cutSelected();
+    /// Pastes the copied notes where they were copied from, selected, ready to drag.
+    void paste();
+    /// Copies the selection (or every note) to just after itself (Ctrl+B).
+    void duplicate();
+    /// Moves note starts (the selection's, or all) to the nearest snap line.
+    void quantize();
+    /// Horizontal zoom around the centre of the view.
+    void zoom (double factor);
+
+    void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+    class Keys;
+    class Grid;
+    class Ruler;
+    class VelocityLane;
+
+private:
+    Session& session;
+    AppActions& actions;
+
+    std::unique_ptr<Keys> keys;
+    std::unique_ptr<Grid> grid;
+    std::unique_ptr<Ruler> ruler;
+    std::unique_ptr<VelocityLane> velocityLane;
+    juce::ScrollBar hScroll { false }, vScroll { true };
+    juce::ComboBox snapBox;
+    juce::Rectangle<int> headerArea;
+
+    // View: pixels per beat, the beat at the left edge, the scroll offset from the top
+    // of the note range (MIDI 127 at the top).
+    double pixelsPerBeat = 96.0, viewBeat = 0.0;
+    int viewY = 0;
+    static constexpr int rowHeight = 14;
+
+    juce::Array<juce::ValueTree> selection;  // note states
+    double lastLength = 0.25;
+    int lastVelocity = 100;
+    int auditioning = -1;
+    te::EditItemID shownChannel;
+    bool needsCentring = true;
+
+    struct NoteData { int pitch; double start, length; int velocity; };
+    static std::vector<NoteData>& clipboard();
+
+    Project& project() const    { return session.project(); }
+    te::AudioTrack* track() const;
+    te::MidiList* notes() const;
+    void edit (const std::function<void (te::MidiList&, juce::UndoManager&)>&);
+
+    double snapBeats() const;
+    double snapFloor (double beat) const;
+    double snapRound (double beat) const;
+    double totalBeats() const;
+
+    float beatToX (double beat) const       { return (float) ((beat - viewBeat) * pixelsPerBeat); }
+    double xToBeat (float x) const          { return viewBeat + x / pixelsPerBeat; }
+    float pitchToY (int pitch) const        { return (float) ((127 - pitch) * rowHeight - viewY); }
+    int yToPitch (float y) const            { return juce::jlimit (0, 127, 127 - (int) std::floor ((y + (float) viewY) / rowHeight)); }
+    juce::Rectangle<float> noteBounds (const te::MidiNote&) const;
+
+    bool isSelected (const te::MidiNote&) const;
+    void pruneSelection();
+    void transposeSelection (int semitones);
+    void nudgeSelection (double beats);
+    void addNotes (const std::vector<NoteData>&, double offset);
+
+    void audition (int note);
+    void stopAudition();
+
+    void setViewBeat (double);
+    void setViewY (int);
+    void centreOnNotes();
+    void updateScrollBars();
+    void repaintNotes();
+    void channelOrPatternChanged();
+
+    void scrollBarMoved (juce::ScrollBar*, double newRangeStart) override;
+    void sessionProjectAboutToChange() override;
+    void sessionProjectChanged() override;
+    void projectNotesChanged() override;
+    void projectSelectionChanged() override;
+    void projectPatternsChanged() override;
+    void projectStructureChanged() override;
+    void projectTransportSettingsChanged() override;
+
+    double lastPlayBeat = -1.0;
+    void updatePlayhead();
+    juce::VBlankAttachment vblank { this, [this] { updatePlayhead(); } };
+
+    friend class Keys;
+    friend class Grid;
+    friend class Ruler;
+    friend class VelocityLane;
+
+    JUCE_DECLARE_NON_COPYABLE (PianoRoll)
+};
+
+} // namespace tune::ui
