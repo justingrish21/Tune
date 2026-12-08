@@ -3,6 +3,7 @@
 #include "CrashReporter.h"
 #include "engine/Music.h"
 #include "engine/SampleAnalysis.h"
+#include "engine/BuiltInEffects.h"
 #include "ui/design/Theme.h"
 #include "ui/panels/AudioSettings.h"
 #include "ui/panels/PluginManager.h"
@@ -157,6 +158,7 @@ MainComponent::~MainComponent()
     audioSettingsWindow.reset();
     aboutWindow.reset();
     versionsWindow.reset();
+    namePrompt.reset();
     pluginManagerWindow.reset();
 }
 
@@ -459,6 +461,180 @@ void MainComponent::showVersions()
                                                         session.engine().getSettings(), "tune.window.versions",
                                                         juce::Point<int> (420, 520));
     versionsWindow->onClose = [this] { versionsWindow.reset(); };
+}
+
+juce::PopupMenu MainComponent::createTemplateMenu()
+{
+    juce::PopupMenu m;
+
+    for (auto& file : templates::list (templates::getFolder (session.engine())))
+        m.addItem (juce::PopupMenu::Item (templates::nameOf (file))
+                     .setAction ([this, file] { session.newProject (file); }));
+
+    if (m.getNumItems() > 0)
+    {
+        m.addSeparator();
+        m.addItem (juce::PopupMenu::Item ("Show Templates Folder")
+                     .setAction ([this] { templates::getFolder (session.engine()).revealToUser(); }));
+    }
+
+    return m;
+}
+
+void MainComponent::chooseNewProject()
+{
+    auto fromTemplate = createTemplateMenu();
+
+    if (fromTemplate.getNumItems() == 0)
+    {
+        session.newProject();
+        return;
+    }
+
+    // With templates, New asks where to start (arrow keys and Return work in the menu).
+    juce::PopupMenu m;
+    m.addSectionHeader ("New Project");
+    m.addItem (juce::PopupMenu::Item ("Empty Project").setAction ([this] { session.newProject(); }));
+    m.addSeparator();
+    m.addSectionHeader ("From a Template");
+
+    for (juce::PopupMenu::MenuItemIterator it (fromTemplate); it.next();)
+        m.addItem (it.getItem());
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&transport)
+                                               .withTargetScreenArea (transport.getScreenBounds().removeFromLeft (220))
+                                               .withPreferredPopupDirection (juce::PopupMenu::Options::PopupDirection::downwards));
+}
+
+void MainComponent::askForName (const juce::String& title, const juce::String& message, const juce::String& suggested,
+                                std::function<void (const juce::String&)> onName)
+{
+    namePrompt = std::make_unique<juce::AlertWindow> (title, message, juce::MessageBoxIconType::NoIcon, this);
+    namePrompt->addTextEditor ("name", suggested, "Name");
+    namePrompt->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    namePrompt->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    namePrompt->enterModalState (true, juce::ModalCallbackFunction::create ([this, onName] (int result)
+    {
+        auto window = std::move (namePrompt);
+
+        if (result == 1 && window != nullptr && onName != nullptr)
+            onName (window->getTextEditorContents ("name").trim());
+    }), false);
+
+    // Type the name straight away (the typing keyboard would take the letters otherwise).
+    if (auto* editor = namePrompt->getTextEditor ("name"))
+    {
+        editor->grabKeyboardFocus();
+        editor->selectAll();
+    }
+}
+
+void MainComponent::promptSaveAsTemplate()
+{
+    const auto suggested = session.project().getFile() != juce::File() ? session.project().getName() : juce::String ("My Template");
+
+    askForName ("Save as Template", "New projects can start from it: File > New Project.", suggested, [this] (const juce::String& name)
+    {
+        const auto folder = templates::getFolder (session.engine());
+        const bool replacing = folder.getChildFile (juce::File::createLegalFileName (name) + Project::fileExtension).existsAsFile();
+
+        juce::String error;
+        const auto file = templates::save (session.project(), folder, name, error);
+
+        if (file == juce::File())
+        {
+            session.showError ("Couldn't save the template", error);
+            return;
+        }
+
+        flash ((replacing ? "Replaced the template \"" : "Saved the template \"") + templates::nameOf (file)
+                 + "\". New Project offers it.");
+        commandManager.commandStatusChanged();   // "New Project..." now asks
+    });
+}
+
+//==============================================================================
+juce::Array<juce::File> MainComponent::getEffectChains()
+{
+    return chains::list (chains::getFolder (session.engine()));
+}
+
+void MainComponent::promptSaveEffectChain()
+{
+    auto& p = session.project();
+    auto* list = p.getSelectedEffectList();
+
+    if (list == nullptr || p.getEffects (*list).isEmpty())
+    {
+        flash ("Select a mixer track or channel with effects to save its chain.");
+        return;
+    }
+
+    const auto names = [&]
+    {
+        juce::StringArray result;
+        for (auto* effect : p.getEffects (*list))
+            result.add (builtin::nameOf (*effect));
+        return result;
+    }();
+
+    askForName ("Save Effect Chain",
+                names.joinIntoString (", ") + ". Drag it from the browser onto any mixer strip.",
+                p.getSelectedEffectListName() + " Chain",
+                [this] (const juce::String& name)
+    {
+        auto& project = session.project();
+        auto* effectList = project.getSelectedEffectList();   // looked up again: the prompt was modal, not blocking
+
+        if (effectList == nullptr)
+            return;
+
+        const auto folder = chains::getFolder (session.engine());
+        const bool replacing = folder.getChildFile (juce::File::createLegalFileName (name) + chains::fileExtension).existsAsFile();
+
+        juce::String error;
+        const auto file = chains::save (project, *effectList, folder, name, error);
+
+        if (file == juce::File())
+        {
+            session.showError ("Couldn't save the effect chain", error);
+            return;
+        }
+
+        browser.getPluginBrowser().refreshChains();
+        flash ((replacing ? "Replaced the effect chain \"" : "Saved the effect chain \"") + chains::nameOf (file)
+                 + "\". It's in the browser under Plugins.");
+    });
+}
+
+void MainComponent::applyEffectChain (const juce::File& chainFile, te::PluginList* target)
+{
+    auto& p = session.project();
+    auto* list = target != nullptr ? target : p.getSelectedEffectList();
+
+    if (list == nullptr)
+    {
+        flash ("Select a mixer track or channel to add \"" + chains::nameOf (chainFile) + "\" to.");
+        return;
+    }
+
+    const auto targetName = list->getOwnerTrack() != nullptr ? list->getOwnerTrack()->getName() : juce::String ("the master");
+    juce::String error;
+    juce::MouseCursor::showWaitCursor();
+    p.beginUndoStep();
+    const auto added = p.applyEffectChain (*list, chainFile, error);
+    juce::MouseCursor::hideWaitCursor();
+
+    if (added == 0)
+    {
+        session.showError ("Couldn't add \"" + chains::nameOf (chainFile) + "\"", error);
+        return;
+    }
+
+    session.autosaveNow();   // a plugin just loaded: keep the work safe, as addEffect does
+    flash ("Added \"" + chains::nameOf (chainFile) + "\" (" + juce::String (added) + (added == 1 ? " effect" : " effects")
+             + ") to " + targetName + ".");
 }
 
 void MainComponent::showAudioSettings()
@@ -1117,7 +1293,8 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& ids)
                     toggleBrowser, toggleInspector, findPlugin, findSample, addSampleFolder, commands::toggleAppearance,
                     commands::showAudioSettings, commands::showPluginManager, scanForPlugins, commands::showAbout,
                     toggleTypingKeyboard, octaveDown, octaveUp, commands::showCommandPalette,
-                    commands::showKeyMenu, toggleScaleLock, pianoRollChord, toggleAutoFreeze, commands::showVersions });
+                    commands::showKeyMenu, toggleScaleLock, pianoRollChord, toggleAutoFreeze, commands::showVersions,
+                    commands::saveAsTemplate, commands::saveEffectChain });
 }
 
 void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -1140,7 +1317,8 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
     switch (id)
     {
         case newProject:
-            info.setInfo ("New Project", "Start a new, empty project", "File", 0);
+            info.setInfo (templates::list (templates::getFolder (session.engine())).isEmpty() ? "New Project" : "New Project...",
+                          "Start a new project, empty or from one of your templates", "File", 0);
             info.addDefaultKeypress ('n', cmd);
             break;
         case openProject:
@@ -1158,6 +1336,18 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case exportAudio:
             info.setInfo ("Export...", "Export the song or the current pattern as WAV, MP3 and stems", "File", 0);
             info.addDefaultKeypress ('r', cmd);
+            break;
+        case commands::saveEffectChain:
+        {
+            auto* list = session.project().getSelectedEffectList();
+            info.setInfo ("Save Effect Chain...", "Save the selected mixer track's effects (with their settings) as a chain for the browser", "Mixer", 0);
+            info.addDefaultKeypress ('e', cmd | alt | shift);
+            info.setActive (list != nullptr && ! session.project().getEffects (*list).isEmpty());
+            break;
+        }
+        case commands::saveAsTemplate:
+            info.setInfo ("Save as Template...", "Keep this project as a template that new projects can start from", "File", 0);
+            info.addDefaultKeypress ('s', cmd | alt | shift);
             break;
         case commands::showVersions:
             info.setInfo ("Versions...", "The project's version history: compare (A/B) or restore an earlier version", "File", 0);
@@ -1720,7 +1910,9 @@ bool MainComponent::perform (const InvocationInfo& info)
 
     switch (info.commandID)
     {
-        case newProject:            session.newProject(); break;
+        case newProject:            chooseNewProject(); break;
+        case commands::saveAsTemplate: promptSaveAsTemplate(); break;
+        case commands::saveEffectChain: promptSaveEffectChain(); break;
         case openProject:           session.openProject(); break;
         case saveProject:           session.save ([this] (bool ok) { if (ok) flash ("Saved " + session.project().getName() + "."); }); break;
         case saveProjectAs:         session.saveAs ([this] (bool ok) { if (ok) flash ("Saved " + session.project().getName() + "."); }); break;
@@ -2160,6 +2352,10 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         case 0:
         {
             m.addCommandItem (&commandManager, newProject);
+
+            if (auto fromTemplate = createTemplateMenu(); fromTemplate.getNumItems() > 0)
+                m.addSubMenu ("New From Template", fromTemplate);
+
             m.addCommandItem (&commandManager, openProject);
 
             juce::PopupMenu recent;
@@ -2170,6 +2366,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (&commandManager, saveProject);
             m.addCommandItem (&commandManager, saveProjectAs);
             m.addCommandItem (&commandManager, commands::showVersions);
+            m.addCommandItem (&commandManager, commands::saveAsTemplate);
             m.addSeparator();
             m.addCommandItem (&commandManager, exportAudio);
            #if ! JUCE_MAC
@@ -2273,6 +2470,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (&commandManager, routeToNewInsert);
             m.addCommandItem (&commandManager, routeSelectedChannels);
             m.addCommandItem (&commandManager, routeEachChannel);
+            m.addSeparator();
+            m.addCommandItem (&commandManager, commands::saveEffectChain);
             m.addSeparator();
             m.addCommandItem (&commandManager, deleteInsert);
             break;

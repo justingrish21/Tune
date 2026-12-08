@@ -30,7 +30,8 @@ public:
     /// none, the most recent project.
     void start (const juce::File& fileToOpen);
 
-    void newProject();
+    /// A new untitled project: empty, or a copy of a template (Templates.h).
+    void newProject (const juce::File& templateFile = {});
     void openProject();
     void openFile (const juce::File&);
     void save (std::function<void (bool saved)> done = {});

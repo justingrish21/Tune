@@ -70,8 +70,22 @@ FL Studio-style workflow and a clean, Apple-like design.
 - The Daylight look: floating white panels on a soft grey window, pill controls, one blue
   accent, Inter for text and JetBrains Mono for every number. A matching dark Daylight
   (Ctrl+Shift+D) keeps the same shapes; the accent colour can still be changed.
-- Sample browser: folders with sample counts, the key a file name states (Loop_120_Am),
-  and a preview bar with the sample's progress.
+- Smart sample browser: folders with sample counts; Tune works out each sample's key and
+  tempo in the background and tags kicks, snares, claps, hats, 808s, percussion and loops.
+  Filter by sound, key and tempo, right-click → Find Similar Sounds, and preview at the
+  project's tempo and key.
+- Command palette (Ctrl+K): type a few letters to run any command or find a plugin, sample,
+  channel, pattern or mixer insert.
+- Project key in the top bar, with Key Lock: the piano roll shades notes outside the scale
+  and snaps to it, the chord tool (Alt+6) stamps chords in the key, and samples dropped into
+  a sampler are pitched into it.
+- Auto-freeze: heavy channels you haven't touched for a while are frozen while Tune is idle
+  (a snowflake in the channel rack) and unfrozen the moment you touch them.
+- Versions (File → Versions...): a snapshot every few minutes and on every save, the last 50
+  kept. Compare one with your current work (A/B) or restore it.
+- Templates: File → Save as Template..., then New Project offers it. Effect chains: Mixer →
+  Save Effect Chain... keeps a mixer track's effects with their settings; drag it from the
+  browser onto any mixer strip.
 - Every action has a keyboard shortcut; see `CLAUDE.md` for the list.
 
 ## Known issues

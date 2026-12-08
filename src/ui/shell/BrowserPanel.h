@@ -22,6 +22,7 @@ public:
     void focusPluginSearch()            { showTab (Tab::plugins); plugins.focusSearch(); }
     void focusSampleSearch()            { showTab (Tab::samples); samples.focusSearch(); }
     void addSampleFolder()              { showTab (Tab::samples); samples.chooseFolderToAdd(); }
+    PluginBrowser& getPluginBrowser()   { return plugins; }
 
     /// Where Escape in a search box sends keyboard focus.
     std::function<void()> onFinishedSearching;

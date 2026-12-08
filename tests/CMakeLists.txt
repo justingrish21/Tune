@@ -23,6 +23,8 @@ add_executable(tune_tests
     ExportTests.cpp
     SmartBrowserTests.cpp
     VersionsTests.cpp
+    TemplateTests.cpp
+    EffectChainTests.cpp
     AutoFreezeTests.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/design/Theme.cpp
     TestPluginFormat.h

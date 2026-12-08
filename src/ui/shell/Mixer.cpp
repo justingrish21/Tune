@@ -1,6 +1,7 @@
 #include "Mixer.h"
 #include "ui/controls/ColourMenu.h"
 #include "engine/Music.h"
+#include "engine/EffectChains.h"
 #include "ui/controls/Fader.h"
 #include "ui/controls/Knob.h"
 #include "ui/controls/LevelMeter.h"
@@ -95,7 +96,8 @@ void showChannelOutputMenu (Session& session, AppActions& actions, te::AudioTrac
 
 //==============================================================================
 class Mixer::Strip  : public juce::Component,
-                     public juce::SettableTooltipClient
+                     public juce::SettableTooltipClient,
+                     public juce::DragAndDropTarget
 {
 public:
     /// insert is null for the master.
@@ -266,13 +268,19 @@ public:
         constexpr float radius = 12.0f;
 
         // The selected insert wears the blue tint; the one the selected channel plays into an outline.
-        if (selected || isMouseOver (true))
+        if (selected || isMouseOver (true) || dropHover)
         {
-            g.setColour (selected ? c.accentSubtle : c.controlHover.withAlpha (0.6f));
+            g.setColour (selected || dropHover ? c.accentSubtle : c.controlHover.withAlpha (0.6f));
             g.fillRoundedRectangle (r, radius);
         }
 
-        if (selected || isSelectedChannelsOutput())
+        if (dropHover)
+        {
+            // An effect chain is about to land here.
+            g.setColour (c.accent);
+            g.drawRoundedRectangle (r.reduced (1.0f), radius, 2.0f);
+        }
+        else if (selected || isSelectedChannelsOutput())
         {
             g.setColour (c.accent.withAlpha (selected ? 0.5f : 0.35f));
             g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
@@ -356,9 +364,30 @@ public:
             startRenaming();
     }
 
+    //==============================================================================
+    // Effect chains dragged from the browser land on the strip they're dropped on.
+    bool isInterestedInDragSource (const SourceDetails& d) override
+    {
+        return chains::fileFromDragDescription (d.description.toString()) != juce::File();
+    }
+
+    void itemDragEnter (const SourceDetails&) override   { dropHover = true; repaint(); }
+    void itemDragExit (const SourceDetails&) override    { dropHover = false; repaint(); }
+
+    void itemDropped (const SourceDetails& d) override
+    {
+        dropHover = false;
+        repaint();
+        select();
+
+        auto& list = insert != nullptr ? insert->pluginList : project().getEdit().getMasterPluginList();
+        owner.actions.applyEffectChain (chains::fileFromDragDescription (d.description.toString()), &list);
+    }
+
 private:
     Mixer& owner;
     te::AudioTrack::Ptr insert;
+    bool dropHover = false;
     LevelMeter meter;
     Fader fader;
     Knob pan;

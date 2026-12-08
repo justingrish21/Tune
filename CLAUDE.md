@@ -38,18 +38,19 @@ src/engine/             tune_core: no UI. TuneEngine, Project (+ ProjectPatterns
                         PluginScanner (out-of-process scan helper), ProcessUtils, CrashLog, Autosave, LiveInput,
                         SamplerPlugin (Tune's sampler), SamplePreview, SampleLibrary, Music.h, ProjectMixer
                         (inserts, sends, freeze/bounce), ProjectAudio (audio clips, recording, takes, slicer),
-                        BuiltInEffects, LimiterPlugin, StereoDelayPlugin
+                        BuiltInEffects, LimiterPlugin, StereoDelayPlugin, ExportPack, SampleAnalysis, AutoFreeze,
+                        Versions, Templates, EffectChains
 src/app/                Main, Session (open/save/recovery), MainComponent (commands, menus), ComputerKeyboard,
-                        PluginWindowKeys, CrashReporter ("Tune quit unexpectedly" window)
+                        PluginWindowKeys, CrashReporter ("Tune quit unexpectedly" window), FuzzyMatch.h (palette)
 src/ui/design/          Theme (palette, metrics, contrast), Fonts, Icons, TuneLookAndFeel, PanelChrome (panels, wells,
                         pills, segmented controls, pane titles), Motion (Tween)
 src/ui/controls/        IconButton, ValueField, Knob, Fader, LevelMeter, ReadoutBubble, SearchField, ColourMenu,
                         SegmentedControl
 src/ui/shell/           TransportBar, PatternSelector, StatusBar, Workspace (the panes, detachable), Playlist,
                         ChannelList (the channel rack), PianoRoll, EditorCommands, Inspector, BrowserPanel
-                        (PluginBrowser + SampleBrowser), Mixer
+                        (PluginBrowser + SampleBrowser), Mixer, CommandPalette
 src/ui/panels/          AudioSettings, PluginManager, PluginWindow (TuneUIBehaviour), PanelWindow, ExportPanel, AboutPanel,
-                        SamplerEditor, EffectEditor (the built-in effects' windows)
+                        SamplerEditor, EffectEditor (the built-in effects' windows), VersionsPanel
 tests/                  Catch2 engine tests (link tune_core)
 ```
 
@@ -411,6 +412,51 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 - Project key (`getKey`/`setKey`, `TUNE/projectKey`, undoable): written like the browser's
   key chips ("Am", "F#"; `music::keyName`/`parseKey`). `detectKey` runs Krumhansl-Kessler on
   every pattern's melodic notes (a channel whose notes share one pitch is a drum).
+- Key lock (v0.11, `isScaleLocked`/`setScaleLocked`, `TUNE/scaleLock`, undoable): the top bar's
+  KEY field (`TransportBar::KeyField`) opens the key menu (`MainComponent::showKeyMenu`). With a
+  key the piano roll shades rows outside the scale and marks scale keys; with the lock on, draw,
+  paint and moves snap to the scale (`music::snapToScale`) and Up/Down step in scale degrees.
+  The chord tool (`PianoRoll::Tool::chord`, Alt+6) stamps `music::chordNotes` (in-key triads and
+  sevenths stack scale thirds; without a key they fall back to major/maj7). A sample dropped
+  into a sampler while locked is pitched into the key (`Project::fitSamplerToKey`: one-shots onto
+  the tonic, loops by the shortest shift; drums are left alone), through the sampler's `tune`
+  property + `tuneParam->updateFromAttachedValue()`.
+- Smart sample browser (v0.11, `SampleAnalysis`): `SampleAnalyser` analyses the library on a
+  low-priority thread into `<settings>/Cache/SampleAnalysis.xml` (keyed by path, size, date):
+  length, tempo, key (chromagram + Krumhansl-Kessler), tags (kick/snare/clap/hat/808/perc/loop;
+  the file name wins where it says) and 8 sound features for Find Similar (right-click a file).
+  Filters: tag, key, tempo range (compact combo boxes: the `compact` component property in
+  `TuneLookAndFeel`). The sync toggle on the preview bar previews at the project tempo and key.
+- Command palette (v0.11, Ctrl+K, `CommandPalette` + `FuzzyMatch.h`): every command, plugin,
+  sample, channel, pattern and insert, fuzzy-matched on each keystroke, recent first
+  (`tune.palette.recent`), shortcuts shown.
+- Auto-freeze (v0.11, `AutoFreeze`, on by default, Ctrl+Alt+Shift+F): freezes one heavy, idle,
+  unselected channel at a time, only while stopped and after `quietSeconds` without a mouse or
+  key event anywhere (`MainComponent::ActivityWatcher`; commands count too), because freezing
+  renders on the message thread. Any change to the channel's notes, instrument or effects, or
+  selecting it, or opening its plugin window, unfreezes at once. Hand-frozen channels are left
+  alone. Rack rows show a snowflake and "Auto-frozen". Which channels it froze isn't saved.
+- Versions (v0.11, `Versions`, File → Versions..., Ctrl+Alt+H): a snapshot (autosave XML) every
+  5 minutes while the project changes (never while playing) and on every save, in
+  `<settings>/Versions/<name> <path hash>/` with a `Versions.xml` index; the last 50 are kept.
+  `Session::restoreVersion` keeps the current work as "Before restore" first, then loads like
+  crash recovery. A/B (`beginCompare`/`showCompared`/`endCompare`) stashes the current work in
+  `Versions/Compare A.tune` and swaps whole projects; saving, opening or New ends it.
+- Templates (v0.11, `Templates.h`): File → Save as Template... writes the project (frozen
+  channels unfrozen) to `<settings>/Templates/<name>.tune`. With templates, New (Ctrl+N) asks:
+  Empty Project or a template (also File → New From Template). `Project::createFromTemplate`
+  gives the copy a new `projectID` so freeze files and caches aren't shared.
+- Effect chains (v0.11, `EffectChains.h`): Mixer → Save Effect Chain... (Ctrl+Alt+Shift+E)
+  saves the selected effect list's effects with their state to
+  `<settings>/Effect Chains/<name>.tunechain`. The plugin browser lists them under "Effect
+  Chains" (All and Effects); double-click adds to the selected mixer track, or drag
+  (`chain:<path>`) onto a mixer strip. `Project::applyEffectChain` remaps IDs and is one undo
+  step; it refuses a chain that doesn't fit `maxEffectSlots` or a frozen channel.
+- Edit limits: `TuneEngine::Behaviour::getEditLimits` raises Tracktion's defaults (4 master
+  plugins, 16 per track) to 16 and 64; with 4 the master held only 3 effects.
+- `MidiClip::pitchTempoTrackChanged` re-sends `mute` on every MIDI clip as a redraw nudge (also
+  just after a project loads), so `Project::valueTreePropertyChanged` ignores MIDICLIP `mute`:
+  otherwise every opened project showed "Edited" and every tempo change rebuilt the rack.
 
 ## Daylight (the design, v0.9)
 
@@ -453,6 +499,11 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | Action | Shortcut |
 |---|---|
 | New / Open / Save / Save As | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S |
+| Command palette | Ctrl+K |
+| Versions / Save as template | Ctrl+Alt+H / Ctrl+Alt+Shift+S |
+| Project key menu / Key lock | Ctrl+Shift+K / Ctrl+Alt+K |
+| Auto-freeze idle channels (on/off) | Ctrl+Alt+Shift+F |
+| Save effect chain (selected mixer track) | Ctrl+Alt+Shift+E |
 | Undo / Redo | Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z |
 | Play / Stop | Space |
 | Pattern / song mode | Alt+L |
@@ -482,7 +533,7 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | Playlist or piano roll: duplicate, quantize, delete | Ctrl+B, Ctrl+Q (Control, also on the Mac), Delete |
 | Playlist: deselect | Escape |
 | Piano roll: transpose (octave), nudge, deselect | Up/Down (Shift), Left/Right, Escape |
-| Piano roll tools: draw, paint, delete, select, slice | Alt+1 … Alt+5 |
+| Piano roll tools: draw, paint, delete, select, slice, chord | Alt+1 … Alt+6 |
 | Piano roll ghost notes | Alt+G |
 | Clone channel | Alt+C |
 | Mixer (show, hide) / detach | F9 / Shift+F9 |
@@ -526,7 +577,9 @@ v0.9, so everyone starts in light once), `accent`, `showBrowser`,
 `pane.<...>.detached`, `pane.<...>.window`, `pianoRoll.snap`, `playlist.snap`, `export.sampleRate`,
 `export.bitDepth`, `export.folder`, `export.wav`, `export.mp3`, `export.mp3Kbps`, `export.stems`, `window.exportPack`, `record.mode`, `record.quantize`, `record.countIn`, `controllerLinks`, `firstScanDone`, `midiInputsInitialised`,
 `audioDefaultsApplied`, `reopeningProject`, `browser.tab`, `samples.folders`, `samples.favourites`, `samples.openness`,
-`pianoRoll.tool`, `pianoRoll.ghostNotes`, `pane.mixer.*`, plus PluginCatalog's favourites,
+`pianoRoll.tool`, `pianoRoll.ghostNotes`, `pianoRoll.chord`, `pane.mixer.*`, `palette.recent`,
+`samples.filterTag`, `samples.filterKey`, `samples.filterTempo`, `samples.syncPreview`, `autoFreeze`,
+`window.versions`, plus PluginCatalog's favourites,
 disabled plugins and custom folders.
 
 ## Phases

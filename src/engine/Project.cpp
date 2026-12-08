@@ -4,6 +4,7 @@
 #include "TuneEngine.h"
 #include "PluginCatalog.h"
 #include "Music.h"
+#include "EffectChains.h"
 
 namespace tune
 {
@@ -81,6 +82,25 @@ std::unique_ptr<Project> Project::loadRecovered (TuneEngine& engine, const juce:
     }
 
     return p;
+}
+
+std::unique_ptr<Project> Project::createFromTemplate (TuneEngine& engine, const juce::File& templateFile, juce::String& error)
+{
+    if (! isValidEditFile (templateFile, error))
+        return {};
+
+    auto state = te::loadEditFromFile (engine.get(), templateFile, te::ProjectItemID {});
+    state.setProperty (te::IDs::projectID, te::ProjectItemID::createNewID (te::ProjectID {}).toString(), nullptr);
+
+    auto edit = te::loadEditFromState (engine.get(), state);
+
+    if (edit == nullptr)
+    {
+        error = "Couldn't open the template \"" + templateFile.getFileNameWithoutExtension() + "\".";
+        return {};
+    }
+
+    return std::unique_ptr<Project> (new Project (engine, std::move (edit), juce::File()));
 }
 
 Project::Project (TuneEngine& e, std::unique_ptr<te::Edit> ed, juce::File f)
@@ -948,6 +968,48 @@ te::Plugin* Project::addEffect (te::PluginList& list, const juce::PluginDescript
     return plugin.get();
 }
 
+int Project::applyEffectChain (te::PluginList& list, const juce::File& chainFile, juce::String& error)
+{
+    const auto chain = chains::read (chainFile);
+
+    if (chain.isEmpty())
+    {
+        error = "\"" + chainFile.getFileNameWithoutExtension() + "\" isn't an effect chain, or it is damaged.";
+        return 0;
+    }
+
+    if (auto* owner = dynamic_cast<te::AudioTrack*> (list.getOwnerTrack()); owner != nullptr && isChannelFrozen (*owner))
+    {
+        error = owner->getName() + " is frozen. Unfreeze it to change its effects.";
+        return 0;
+    }
+
+    const auto room = maxEffectSlots - getEffects (list).size();
+
+    if (chain.size() > room)
+    {
+        error = "\"" + chainFile.getFileNameWithoutExtension() + "\" has " + juce::String (chain.size())
+                  + " effects, and there is room for " + juce::String (juce::jmax (0, room)) + " more here.";
+        return 0;
+    }
+
+    edit->getUndoManager().beginNewTransaction ("Add Effect Chain");
+    int added = 0;
+
+    for (auto state : chain)
+    {
+        te::EditItemID::remapIDs (state, nullptr, *edit);   // new IDs: the same chain can go on many lists
+
+        if (list.insertPlugin (state, findFirstInternalPluginIndex (list)) != nullptr)
+            ++added;
+    }
+
+    if (added == 0)
+        error = "None of the effects in \"" + chainFile.getFileNameWithoutExtension() + "\" could be loaded.";
+
+    return added;
+}
+
 te::Plugin* Project::addEffect (te::AudioTrack& track, const juce::PluginDescription& desc, juce::String& error)
 {
     return addEffect (track.pluginList, desc, error);
@@ -1132,6 +1194,11 @@ void Project::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Ident
 
     if (tree.hasType (te::IDs::TRANSPORT))
         return; // play position, loop points etc. are not project edits
+
+    // MidiClip::pitchTempoTrackChanged re-sends "mute" on every MIDI clip as a redraw nudge
+    // (it fires after a project loads, too). Tune never mutes MIDI clips, so it's never an edit.
+    if (tree.hasType (te::IDs::MIDICLIP) && property == te::IDs::mute)
+        return;
 
     ++changeCounter;
 

@@ -37,9 +37,13 @@ public:
     static std::unique_ptr<Project> loadRecovered (TuneEngine&, const juce::File& autosaveFile,
                                                    const juce::File& originalFile, juce::String& error);
 
+    /// A new untitled project with a template's contents (Templates.h), under a new ID so it
+    /// shares no caches with others made from the same template. Not marked as edited.
+    static std::unique_ptr<Project> createFromTemplate (TuneEngine&, const juce::File& templateFile, juce::String& error);
+
     ~Project() override;
 
-    te::Edit& getEdit() noexcept                { return *edit; }
+    te::Edit& getEdit() noexcept               { return *edit; }
     TuneEngine& getEngine() noexcept            { return tuneEngine; }
 
     //==============================================================================
@@ -180,6 +184,11 @@ public:
     juce::Array<te::Plugin*> getEffects (te::PluginList&) const;
     te::Plugin* addEffect (te::PluginList&, const juce::PluginDescription&, juce::String& error);
     void moveEffect (te::PluginList&, int fromIndex, int toIndex);
+
+    /// Appends an effect chain preset (EffectChains.h) after the list's effects, each with its
+    /// saved settings, as one undo step. Refuses (nothing added) when the list is frozen or the
+    /// chain doesn't fit in maxEffectSlots. Returns the number of effects added.
+    int applyEffectChain (te::PluginList&, const juce::File& chainFile, juce::String& error);
 
     //==============================================================================
     /** The mixer (FL Studio's): the master and up to maxInserts inserts.

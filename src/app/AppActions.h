@@ -35,6 +35,12 @@ struct AppActions
     /// A short message in the status bar.
     virtual void flash (const juce::String&) = 0;
 
+    /// Adds an effect chain preset (EffectChains.h) to an effect list: target, or with null
+    /// the selected one (the selected mixer track's, else the channel's), as addEffect.
+    virtual void applyEffectChain (const juce::File& chainFile, te::PluginList* target = nullptr) = 0;
+    /// The saved effect chain presets, by name.
+    virtual juce::Array<juce::File> getEffectChains() = 0;
+
     /// Whether auto-freeze (not the user) froze this channel.
     virtual bool isAutoFrozen (const te::AudioTrack&) const   { return false; }
 

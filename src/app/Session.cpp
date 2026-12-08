@@ -286,12 +286,25 @@ void Session::addToRecent (const juce::File& f)
 }
 
 //==============================================================================
-void Session::newProject()
+void Session::newProject (const juce::File& templateFile)
 {
-    askToSaveChanges ([this] (bool proceed)
+    askToSaveChanges ([this, templateFile] (bool proceed)
     {
-        if (proceed)
+        if (! proceed)
+            return;
+
+        if (templateFile == juce::File())
+        {
             setProject (Project::createNew (tuneEngine));
+            return;
+        }
+
+        juce::String error;
+
+        if (auto made = Project::createFromTemplate (tuneEngine, templateFile, error))
+            setProject (std::move (made));
+        else
+            showError ("Couldn't start from that template", error);
     });
 }
 

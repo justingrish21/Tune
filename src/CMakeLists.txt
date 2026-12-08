@@ -23,6 +23,8 @@ add_library(tune_core STATIC
     engine/ExportPack.h         engine/ExportPack.cpp
     engine/SampleAnalysis.h     engine/SampleAnalysis.cpp
     engine/Versions.h           engine/Versions.cpp
+    engine/Templates.h          engine/Templates.cpp
+    engine/EffectChains.h       engine/EffectChains.cpp
     engine/AutoFreeze.h         engine/AutoFreeze.cpp
     engine/Autosave.h           engine/Autosave.cpp
     engine/LiveInput.h          engine/LiveInput.cpp)

@@ -18,6 +18,8 @@
 #include "ui/controls/ParameterMenu.h"
 #include "ui/shell/CommandPalette.h"
 #include "engine/AutoFreeze.h"
+#include "engine/Templates.h"
+#include "engine/EffectChains.h"
 
 namespace tune
 {
@@ -63,6 +65,12 @@ public:
     // AppActions
     void addInstrument (const juce::PluginDescription&) override;
     void addEffect (const juce::PluginDescription&) override;
+    void applyEffectChain (const juce::File&, te::PluginList* target = nullptr) override;
+    juce::Array<juce::File> getEffectChains() override;
+    void promptSaveEffectChain();
+    /// A small "name it" prompt (templates, effect chains); onName gets the trimmed name.
+    void askForName (const juce::String& title, const juce::String& message, const juce::String& suggested,
+                     std::function<void (const juce::String&)> onName);
     void addSamplerChannel (const juce::File&) override;
     void setChannelSample (te::EditItemID, const juce::File&) override;
     void fitSampleToKey (te::AudioTrack&, const juce::File&);
@@ -101,6 +109,10 @@ private:
 
     std::unique_ptr<ui::PanelWindow> audioSettingsWindow, pluginManagerWindow, exportWindow, aboutWindow, versionsWindow;
     void showVersions();
+    juce::PopupMenu createTemplateMenu();   ///< one item per template (empty when there are none)
+    void chooseNewProject();
+    void promptSaveAsTemplate();
+    std::unique_ptr<juce::AlertWindow> namePrompt;
 
     /// The editor the Edit menu works on: the one used last (playlist or piano roll).
     ui::EditorCommands* lastEditor = nullptr;

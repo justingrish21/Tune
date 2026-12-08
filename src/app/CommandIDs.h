@@ -138,6 +138,8 @@ enum : int
     pianoRollChord,
     toggleAutoFreeze,
     showVersions,
+    saveAsTemplate,
+    saveEffectChain,
 };
 
 } // namespace tune::commands

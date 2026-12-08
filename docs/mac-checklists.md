@@ -74,3 +74,53 @@ most of this release's gestures were checked by engine tests only. Please try:
 Checked live on Windows: MIDI recording (count-in, notes into the pattern, one undo takes
 the take away) and the export dialog (WAV + MP3 + stems, the Replace prompt, "Exported 5
 files", settings remembered).
+
+## v0.11.0 — Palette, smart browser, key lock, auto-freeze, versions, templates, chains
+
+1. Command palette: Cmd+K, type "pia" → "Piano Roll" commands show their shortcuts; Return
+   runs one. Type part of a plugin, sample, channel, pattern or insert name and pick it.
+   Open the palette again: what you just ran is listed first.
+2. Sample browser: after adding a sample folder, give it a minute; file rows get key and
+   tempo chips and tags. The three filter boxes (Sound, Key, BPM) narrow the list and are
+   remembered. Right-click a file → "Find Similar Sounds": the closest sounds come first.
+   The sync button on the right of the preview bar: on, a loop previews at the project
+   tempo and in the project key; off, as recorded.
+3. Top bar KEY field: click it → pick a key (or "Detect From Notes"); "Key Lock" in the same
+   menu (Cmd+Alt+K) shows a lock next to the key. The piano roll shades rows outside the
+   scale; with the lock on, drawn and moved notes land in the scale and Up/Down steps by
+   scale degree. Cmd+Z undoes the key and the lock.
+4. Chord tool: click the toolbar's layers button (or Alt+6): a chord box appears; choose
+   "Triad in key", "7th in key", "Maj7"... Click in the grid: the chord is stamped and can
+   be dragged straight away. Without a key the in-key items aren't offered.
+5. With a key and Key Lock on, drag a tonal one-shot (a bass or synth note with a key in its
+   name, say "Bass_F") from the browser onto the channel rack: the status bar says it was
+   pitched by N semitones to fit, and it plays in key. Drums aren't pitched.
+6. Auto-freeze: with a few heavy synth channels (Surge XT), play for a few seconds, stop,
+   then leave the Mac alone for about two minutes: the channels you didn't select show a
+   snowflake and "Auto-frozen" in the rack, and the CPU meter drops. Select one: it unfreezes
+   at once. Channel → Auto-Freeze Idle Channels (Cmd+Alt+Shift+F) turns it off.
+7. Versions: File → Versions... (Cmd+Alt+H). Save a version with a note; change something;
+   select the version → Compare: the A / B switch swaps your work and the version; Keep
+   Current or Keep Version ends it. Restore: the project goes back, and "Before restore" is
+   listed so you can undo the restore. Cmd+S adds a "Saved" version.
+8. Templates: File → Save as Template... (Cmd+Alt+Shift+S), name it (you can type at once).
+   Cmd+N now shows "Empty Project" and your templates under the project name; arrow keys and
+   Return work. A project from a template is "Untitled", not "Edited". File → New From
+   Template lists them too, with "Show Templates Folder".
+9. Effect chains: select a mixer insert with a couple of effects → Mixer → Save Effect
+   Chain... (Cmd+Alt+Shift+E). The browser (Plugins) lists it under "Effect Chains" with its
+   effects. Drag it onto another mixer strip (the strip lights up blue): the effects are
+   added with their settings; Cmd+Z takes the whole chain away. Double-clicking it adds it to
+   the selected insert. Try the master strip too: it now takes up to 10 effects (it stopped at
+   3 before this release).
+10. Opening a saved project no longer shows "Edited" straight away.
+11. The "Tune quit unexpectedly" window's Close button: on Windows one click didn't close it
+    (the title bar's X did). Check it closes with one click on the Mac.
+
+Checked live on Windows: the sample browser filters, sync and preview; the key menu, key
+lock, lock icon and scale shading; stamping a chord in key and undoing it; auto-freeze
+(three idle Surge channels frozen, selecting one unfroze it); versions (save, compare A/B,
+keep current, restore, which crashed at first and was fixed); templates (save, the New
+chooser, a project from a template); effect chains (save, drag onto a strip).
+Not checked live: Find Similar (right-click), pitching a dropped sample, choosing in the
+chord box and the chord toolbar button (clicks there were ignored by the test setup).

@@ -42,6 +42,17 @@ struct TuneEngine::Behaviour  : public te::EngineBehaviour
     // because Tune launched. Recording asks for an input in Audio & MIDI Settings.
     bool shouldOpenAudioInputByDefault() override       { return false; }
 
+    // Tracktion allows 4 master plugins and 16 per track by default. The master holds
+    // Project::maxEffectSlots effects plus its meter; a track also carries its instrument,
+    // fader, meter, a send per insert, an aux return and a freeze point.
+    te::EditLimits getEditLimits() override
+    {
+        te::EditLimits limits;
+        limits.maxNumMasterPlugins = 16;
+        limits.maxPluginsOnTrack = 64;
+        return limits;
+    }
+
     // Recordings go in "<project> Recordings" next to the project file (like bounces), or
     // Documents/Tune/Recordings for a project not saved yet: "<track> Take <n>.wav".
     juce::File getFileForNewAudioRecording (te::Track& track, const juce::String& extension) override

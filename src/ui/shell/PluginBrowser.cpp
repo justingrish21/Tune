@@ -2,6 +2,7 @@
 #include "ui/design/Theme.h"
 #include "ui/design/Fonts.h"
 #include "ui/design/Icons.h"
+#include "engine/EffectChains.h"
 
 namespace tune::ui
 {
@@ -147,7 +148,7 @@ void PluginBrowser::setFilter (Filter f)
 void PluginBrowser::rebuild()
 {
     const auto selectedID = juce::isPositiveAndBelow (list.getSelectedRow(), (int) entries.size())
-                              ? PluginCatalog::idOf (entries[(size_t) list.getSelectedRow()].desc) : juce::String();
+                              ? entries[(size_t) list.getSelectedRow()].key() : juce::String();
     const auto query = search.getText().trim();
     const auto all = catalog.getPlugins();
 
@@ -194,6 +195,29 @@ void PluginBrowser::rebuild()
             entries.push_back ({ false, d.name, d });
     }
 
+    // Effect chain presets (saved from a mixer track) after the effects.
+    if (filter == Filter::all || filter == Filter::effects)
+    {
+        bool headerAdded = false;
+
+        for (auto& file : actions.getEffectChains())
+        {
+            const auto name = chains::nameOf (file);
+            const auto detail = chains::describe (file).joinIntoString (juce::String::fromUTF8 ("  \xe2\x86\x92  "));
+
+            if (query.isNotEmpty() && ! name.containsIgnoreCase (query) && ! detail.containsIgnoreCase (query))
+                continue;
+
+            if (! std::exchange (headerAdded, true))
+                entries.push_back ({ true, "Effect Chains", {} });
+
+            Entry e { false, name, {} };
+            e.chain = file;
+            e.detail = detail;
+            entries.push_back (e);
+        }
+    }
+
     // What to say when the list is empty, and which buttons help.
     const bool scanning = catalog.isScanning();
     const bool noPluginsAtAll = all.isEmpty();
@@ -215,7 +239,7 @@ void PluginBrowser::rebuild()
     // Keep the same plugin selected if it's still listed.
     int reselect = -1;
     for (size_t i = 0; i < entries.size(); ++i)
-        if (! entries[i].isHeader && PluginCatalog::idOf (entries[i].desc) == selectedID)
+        if (! entries[i].isHeader && entries[i].key() == selectedID)
             reselect = (int) i;
 
     if (reselect >= 0)  list.selectRow (reselect, true, true);
@@ -239,6 +263,12 @@ void PluginBrowser::activate (int row)
 {
     if (! juce::isPositiveAndBelow (row, (int) entries.size()) || entries[(size_t) row].isHeader)
         return;
+
+    if (entries[(size_t) row].isChain())
+    {
+        actions.applyEffectChain (entries[(size_t) row].chain);
+        return;
+    }
 
     const auto desc = entries[(size_t) row].desc;
 
@@ -325,6 +355,24 @@ void PluginBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, 
 
     const auto primary = c.textPrimary;
     const auto secondary = c.textSecondary;
+
+    if (e.isChain())
+    {
+        r.removeFromLeft (metrics::s);
+        icons::draw (g, "layers", r.removeFromLeft (16).toFloat().withSizeKeepingCentre (15.0f, 15.0f), c.accent);
+        r.removeFromLeft (metrics::s);
+        r.removeFromRight (metrics::s);
+
+        g.setColour (primary);
+        g.setFont (fonts::medium (fonts::body));
+        g.drawText (e.title, r.withTrimmedBottom (h / 2 - 2), juce::Justification::bottomLeft, true);
+
+        g.setColour (secondary);
+        g.setFont (fonts::regular (fonts::caption));
+        g.drawText (e.detail, r.withTrimmedTop (h / 2 + 1), juce::Justification::topLeft, true);
+        return;
+    }
+
     const auto id = PluginCatalog::idOf (e.desc);
     const bool fav = catalog.isFavourite (id);
 
@@ -354,6 +402,20 @@ void PluginBrowser::listBoxItemClicked (int row, const juce::MouseEvent& e)
     if (! juce::isPositiveAndBelow (row, (int) entries.size()) || entries[(size_t) row].isHeader)
         return;
 
+    if (entries[(size_t) row].isChain())
+    {
+        if (e.mods.isPopupMenu())
+        {
+            const auto file = entries[(size_t) row].chain;
+            juce::PopupMenu m;
+            m.addItem ("Add to Selected Mixer Track", [this, row] { activate (row); });
+            m.addItem ("Show in Folder", [file] { file.revealToUser(); });
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+        }
+
+        return;
+    }
+
     const auto id = PluginCatalog::idOf (entries[(size_t) row].desc);
 
     if (e.x > list.getVisibleRowWidth() - 36)
@@ -377,8 +439,19 @@ void PluginBrowser::listBoxItemClicked (int row, const juce::MouseEvent& e)
 
 void PluginBrowser::listBoxItemDoubleClicked (int row, const juce::MouseEvent& e)
 {
-    if (e.x <= list.getVisibleRowWidth() - 36)
+    const bool chain = juce::isPositiveAndBelow (row, (int) entries.size()) && entries[(size_t) row].isChain();
+
+    if (chain || e.x <= list.getVisibleRowWidth() - 36)
         activate (row);
+}
+
+juce::var PluginBrowser::getDragSourceDescription (const juce::SparseSet<int>& rows)
+{
+    // Chains drag onto mixer strips; plugins aren't dragged.
+    if (rows.size() == 1 && juce::isPositiveAndBelow (rows[0], (int) entries.size()) && entries[(size_t) rows[0]].isChain())
+        return chains::chainDragDescription (entries[(size_t) rows[0]].chain);
+
+    return {};
 }
 
 void PluginBrowser::returnKeyPressed (int row)
@@ -404,6 +477,9 @@ juce::String PluginBrowser::getTooltipForRow (int row)
 {
     if (! juce::isPositiveAndBelow (row, (int) entries.size()) || entries[(size_t) row].isHeader)
         return {};
+
+    if (entries[(size_t) row].isChain())
+        return "Double-click to add these effects to the selected mixer track, or drag onto a mixer strip";
 
     return entries[(size_t) row].desc.isInstrument ? "Double-click to add as a new channel"
                                                    : "Double-click to add to the selected channel";

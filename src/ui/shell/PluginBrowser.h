@@ -17,7 +17,9 @@ juce::PopupMenu makePluginMenu (PluginCatalog&, bool instruments,
 
 /**
     The browser panel: every enabled plugin, searchable and filterable. Double-click (or
-    Return) an instrument to add a channel; an effect goes onto the selected channel.
+    Return) an instrument to add a channel; an effect goes onto the selected channel. Effect
+    chain presets are listed after the effects: double-click one for the selected mixer track,
+    or drag it onto a mixer strip.
 */
 class PluginBrowser  : public juce::Component,
                        private PluginCatalog::Listener,
@@ -31,6 +33,8 @@ public:
     void focusSearch();
     /// Off when a BrowserPanel draws the header (its tabs replace the title).
     void setTitleShown (bool shouldShow)   { titleShown = shouldShow; repaint(); }
+    /// Re-reads the effect chain presets (after one is saved).
+    void refreshChains()                    { rebuild(); }
     /// Where Escape in the search box sends keyboard focus.
     std::function<void()> onFinishedSearching;
 
@@ -45,6 +49,11 @@ private:
         bool isHeader = false;
         juce::String title;
         juce::PluginDescription desc;
+        juce::File chain;           ///< an effect chain preset row (desc unused)
+        juce::String detail;        ///< its effects
+
+        bool isChain() const        { return chain != juce::File(); }
+        juce::String key() const    { return isChain() ? chain.getFullPathName() : PluginCatalog::idOf (desc); }
     };
 
     PluginCatalog& catalog;
@@ -76,7 +85,7 @@ private:
     void returnKeyPressed (int row) override;
     void selectedRowsChanged (int lastRowSelected) override;
     juce::String getTooltipForRow (int row) override;
-    juce::var getDragSourceDescription (const juce::SparseSet<int>&) override  { return {}; }
+    juce::var getDragSourceDescription (const juce::SparseSet<int>&) override;
 };
 
 } // namespace tune::ui
