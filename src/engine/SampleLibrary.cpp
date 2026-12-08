@@ -210,6 +210,17 @@ int SampleLibrary::getFileCount (const juce::File& folder) const
     return count;
 }
 
+juce::Array<juce::File> SampleLibrary::getIndexedFiles() const
+{
+    juce::Array<juce::File> files;
+    files.ensureStorageAllocated ((int) index.size());
+
+    for (auto& e : index)
+        files.add (e.file);
+
+    return files;
+}
+
 juce::Array<juce::File> SampleLibrary::search (const juce::String& query, int maxResults) const
 {
     juce::Array<juce::File> starts, contains;

@@ -4,6 +4,7 @@
 #include "app/AppActions.h"
 #include "EditorCommands.h"
 #include "ui/controls/IconButton.h"
+#include "engine/Music.h"
 
 namespace tune::ui
 {
@@ -20,7 +21,8 @@ namespace tune::ui
 
     Tools (FL's): draw (the above), paint (drag across to lay down a run of notes), delete
     (click or drag over notes), select (drag a box; drag a note to move the selection) and
-    slice (drag a line across notes to split them there). Ghost notes show the other
+    slice (drag a line across notes to split them there), chord (click to stamp a chord,
+    in the project key when there is one). Ghost notes show the other
     channels' notes in the same pattern, faded, to stay in key.
 */
 class PianoRoll  : public juce::Component,
@@ -56,7 +58,7 @@ public:
     /// Horizontal zoom around the centre of the view.
     void zoom (double factor) override;
 
-    enum class Tool { draw, paint, erase, select, slice };
+    enum class Tool { draw, paint, erase, select, slice, chord };
     Tool getTool() const noexcept           { return tool; }
     void setTool (Tool);
     static juce::String toolName (Tool);
@@ -89,7 +91,16 @@ private:
     juce::ScrollBar hScroll { false }, vScroll { true };
     juce::ComboBox snapBox;
     IconButton drawButton { "pencil", {} }, paintButton { "paintbrush", {} }, eraseButton { "eraser", {} },
-               selectButton { "box-select", {} }, sliceButton { "slice", {} };
+               selectButton { "box-select", {} }, sliceButton { "slice", {} }, chordButton { "layers", {} };
+    juce::ComboBox chordBox;
+    music::Chord chord = music::Chord::inKeyTriad;
+    void rebuildChordBox();
+
+    // The project key (shades the rows outside its scale) and key lock (notes stay in it).
+    std::optional<music::Key> projectKey() const;
+    bool isScaleLocked() const;
+    int fitPitch (int pitch) const;
+    std::optional<music::Key> shownKey;
     IconButton cutButton { "scissors", "Cut" }, copyButton { "copy", "Copy" }, pasteButton { "clipboard-paste", "Paste" };
     IconButton ghostButton { "ghost", "Ghost notes: show the other channels' notes in this pattern (Alt+G)" };
     IconButton fullScreenButton { "maximize-2", "Full screen piano roll (Ctrl+Shift+F)" };
@@ -135,6 +146,7 @@ private:
     bool isSelected (const te::MidiNote&) const;
     void pruneSelection();
     void transposeSelection (int semitones);
+    void stepSelectionInScale (int steps);  // key lock: Up/Down move each note a scale step
     void nudgeSelection (double beats);
     void addNotes (const std::vector<NoteData>&, double offset);
 

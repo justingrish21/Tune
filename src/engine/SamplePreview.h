@@ -17,8 +17,15 @@ public:
     explicit SamplePreview (te::Engine&);
     ~SamplePreview() override;
 
+    /// How the browser's "play in the project's tempo and key" setting changes a preview.
+    struct Sync
+    {
+        double sourceBpm = 0.0;   // a loop's tempo (from analysis): stretched to the project's
+        int semitones = 0;        // pitch shift into the project's key
+    };
+
     /// Plays a file from the start; matchTempoOf (the project) sets the tempo for loops.
-    void play (const juce::File&, const te::Edit* matchTempoOf);
+    void play (const juce::File&, const te::Edit* matchTempoOf, Sync sync = {});
     void stop();
 
     bool isPlaying() const;
@@ -38,6 +45,7 @@ private:
     double startedAt = 0.0;   // ms
     bool playing = false;
 
+    void applySync (Sync, const te::Edit* project);
     void timerCallback() override;
 
     JUCE_DECLARE_NON_COPYABLE (SamplePreview)

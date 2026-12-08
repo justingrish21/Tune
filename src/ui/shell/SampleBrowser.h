@@ -3,6 +3,7 @@
 #include "app/Session.h"
 #include "app/AppActions.h"
 #include "engine/SampleLibrary.h"
+#include "engine/SampleAnalysis.h"
 #include "ui/controls/IconButton.h"
 #include "ui/controls/SearchField.h"
 
@@ -23,6 +24,7 @@ juce::File sampleFromDragDescription (const juce::var&);
 */
 class SampleBrowser  : public juce::Component,
                        private SampleLibrary::Listener,
+                       private SampleAnalyser::Listener,
                        private juce::Timer
 {
 public:
@@ -48,6 +50,11 @@ public:
     void showFileMenu (const juce::File&);
     void showFolderMenu (const juce::File& folder, bool isLibraryFolder);
     SampleLibrary& getLibrary()             { return library; }
+    /// Lists the samples that sound most like this one (Find Similar).
+    void findSimilar (const juce::File&);
+    /// The key chip and the detail (a loop's tempo, else fallback) a file row shows.
+    juce::String keyChipFor (const juce::File&) const;
+    juce::String detailFor (const juce::File&, const juce::String& fallback) const;
 
 private:
     class Tree;
@@ -59,10 +66,17 @@ private:
     Session& session;
     AppActions& actions;
     SampleLibrary& library;
+    SampleAnalyser& analyser;
 
     SearchField search { "Search samples" };
     IconButton addFolderButton { "folder-plus", "Add a folder of samples (Ctrl+Shift+O)" };
     IconButton refreshButton { "refresh-cw", "Look for new samples in the folders" };
+    juce::ComboBox tagBox, keyBox, tempoBox;
+    IconButton syncButton { "metronome", "Preview in the project's tempo and key" };
+    IconButton similarButton { "x", "Show every sample again", IconButton::Style::filled };
+    juce::File similarTo;
+    bool analysisDirty = false;
+    juce::uint32 lastRebuild = 0;
     std::unique_ptr<Tree> tree;
     std::unique_ptr<RootItem> root;
     juce::TextButton emptyAddButton { "Add Folder..." };
@@ -76,13 +90,18 @@ private:
     bool projectWasPlaying = false;
 
     void rebuild();
+    bool isFiltering() const;
+    bool passesFilters (const SampleInfo&) const;
+    void filtersChanged();
+    void sampleAnalysisChanged() override   { analysisDirty = true; }
     void sampleLibraryChanged() override    { rebuild(); }
-    void sampleIndexChanged() override      { if (search.getText().trim().isNotEmpty()) rebuild(); }
+    void sampleIndexChanged() override      { if (search.getText().trim().isNotEmpty() || isFiltering()) rebuild(); }
     void timerCallback() override;
     juce::File selectedFile() const;
     void previewStateChanged();
     void paintPreviewBar (juce::Graphics&);
     juce::Rectangle<int> progressArea() const;
+    juce::Rectangle<int> barText() const; // the preview bar between the play button and the sync toggle
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SampleBrowser)
 };

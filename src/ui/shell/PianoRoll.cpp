@@ -42,16 +42,25 @@ public:
         const auto w = (float) getWidth();
         auto& p = owner.project();
 
-        // Rows: black keys darker; a line under each C.
+        // Rows: black keys darker, or with a project key, the notes outside its scale (the
+        // tonic tinted); a line under each C.
         const auto clip = g.getClipBounds();
         const int topPitch = owner.yToPitch ((float) clip.getY());
         const int bottomPitch = owner.yToPitch ((float) clip.getBottom());
+        const auto key = owner.shownKey;
 
         for (int pitch = topPitch; pitch >= bottomPitch; --pitch)
         {
             const auto y = owner.pitchToY (pitch);
-            g.setColour (isBlackKey (pitch) ? c.sunken : c.surface);
+            const bool outside = key.has_value() ? ! music::isInScale (*key, pitch) : isBlackKey (pitch);
+            g.setColour (outside ? c.sunken : c.surface);
             g.fillRect (0.0f, y, w, (float) rowHeight);
+
+            if (key.has_value() && music::scaleDegree (*key, pitch) == 0)
+            {
+                g.setColour (c.accent.withAlpha (0.07f));
+                g.fillRect (0.0f, y, w, (float) rowHeight);
+            }
 
             if (pitch % 12 == 0)
             {
@@ -248,10 +257,40 @@ public:
             return;
         }
 
-        // Empty space: draw a note, and keep dragging it.
-        const auto pitch = owner.yToPitch (e.position.y);
+        // Empty space: draw a note (with key lock, the nearest in the scale), and keep dragging it.
+        const auto pitch = owner.fitPitch (owner.yToPitch (e.position.y));
         const auto start = juce::jmax (0.0, owner.snapFloor (owner.xToBeat (e.position.x)));
         juce::ValueTree added;
+
+        if (activeTool == Tool::chord)
+        {
+            // Stamp a chord on the clicked note, selected, and drag it into place.
+            const auto chordNotes = music::chordNotes (owner.chord, pitch, owner.projectKey());
+            juce::Array<juce::ValueTree> stamped;
+
+            owner.edit ([&] (te::MidiList& list, juce::UndoManager& um)
+            {
+                for (auto p : chordNotes)
+                    if (auto* note = list.addNote (p, te::BeatPosition::fromBeats (start),
+                                                   te::BeatDuration::fromBeats (owner.lastLength), owner.lastVelocity, 0, &um))
+                        stamped.add (note->state);
+            });
+
+            if (auto* list = owner.notes(); list != nullptr && ! stamped.isEmpty())
+            {
+                owner.selection = stamped;
+
+                if (auto* root = list->getNoteFor (stamped.getFirst()))
+                {
+                    dragMode = DragMode::move;
+                    startDrag (*root, e.position);
+                    owner.audition (root->getNoteNumber());
+                }
+            }
+
+            owner.repaintNotes();
+            return;
+        }
 
         owner.edit ([&] (te::MidiList& list, juce::UndoManager& um)
         {
@@ -287,7 +326,7 @@ public:
     void paintTo (juce::Point<float> pos)
     {
         const auto beat = owner.xToBeat (pos.x);
-        const auto pitch = owner.yToPitch (pos.y);
+        const auto pitch = owner.fitPitch (owner.yToPitch (pos.y));
 
         if (beat < paintNext || owner.lastLength <= 0.0)
             return;
@@ -394,7 +433,8 @@ private:
             case Tool::slice:   return juce::MouseCursor::IBeamCursor;
             case Tool::draw:
             case Tool::paint:
-            case Tool::select:  break;
+            case Tool::select:
+            case Tool::chord:   break;
         }
 
         auto* n = noteAt (pos);
@@ -414,7 +454,7 @@ private:
     DragMode dragMode = DragMode::none;
     std::vector<Original> originals;
     double anchorBeat = 0.0, anchorStart = 0.0, anchorEnd = 0.0;
-    int anchorPitch = 0;
+    int anchorPitch = 0, anchorNotePitch = 0;
     juce::Point<float> bandStart, bandEnd;
     juce::Array<juce::ValueTree> selectionBefore;
 
@@ -449,6 +489,7 @@ private:
 
         anchorBeat = owner.xToBeat (pos.x);
         anchorPitch = owner.yToPitch (pos.y);
+        anchorNotePitch = anchor.getNoteNumber();
         anchorStart = anchor.getStartBeat().inBeats();
         anchorEnd = anchor.getEndBeat().inBeats();
     }
@@ -482,7 +523,10 @@ private:
 
         // Moving: the anchor note's start lands on the snap grid; the rest keep their spacing.
         double change = owner.snapRound (anchorStart + rawDelta) - anchorStart;
+        // With key lock the anchor note lands in the scale; the rest keep their intervals.
         int semitones = owner.yToPitch (pos.y) - anchorPitch;
+        if (semitones != 0)
+            semitones = owner.fitPitch (anchorNotePitch + semitones) - anchorNotePitch;
 
         double earliest = std::numeric_limits<double>::max();
         int lowest = 127, highest = 0;
@@ -514,7 +558,7 @@ private:
             }
         });
 
-        owner.audition (anchorPitch + semitones);
+        owner.audition (anchorNotePitch + semitones);
     }
 
     void eraseAt (juce::Point<float> pos)
@@ -575,6 +619,13 @@ public:
                     g.setColour (c.keyLine);
                     g.fillRect (0.0f, y + rowHeight - 1.0f, w, 1.0f);
                 }
+            }
+
+            // With a project key: a mark on the scale's notes, stronger on the tonic.
+            if (const auto key = owner.shownKey; key.has_value() && music::isInScale (*key, pitch))
+            {
+                g.setColour (c.accent.withAlpha (music::scaleDegree (*key, pitch) == 0 ? 0.9f : 0.35f));
+                g.fillRect (w - 4.0f, y + 1.0f, 3.0f, (float) rowHeight - 2.0f);
             }
 
             if (pitch % 12 == 0)
@@ -798,14 +849,26 @@ PianoRoll::PianoRoll (Session& s, AppActions& a) : session (s), actions (a)
     };
     addAndMakeVisible (snapBox);
 
+    // The chord tool's chord (shown while that tool is on). Remembered.
+    chord = (music::Chord) juce::jlimit (0, (int) music::Chord::power,
+                                         session.engine().getSettings().getIntValue ("tune.pianoRoll.chord", 0));
+    chordBox.setTooltip ("Chord: what the chord tool stamps (in the project key when there is one)");
+    chordBox.setWantsKeyboardFocus (false);
+    chordBox.onChange = [this]
+    {
+        chord = (music::Chord) (chordBox.getSelectedId() - 1);
+        session.engine().getSettings().setValue ("tune.pianoRoll.chord", (int) chord);
+    };
+    addChildComponent (chordBox);
+
     auto& settings = session.engine().getSettings();
     const auto savedTool = settings.getIntValue ("tune.pianoRoll.tool", (int) Tool::draw);
-    tool = juce::isPositiveAndBelow (savedTool, 5) ? (Tool) savedTool : Tool::draw;
+    tool = juce::isPositiveAndBelow (savedTool, 6) ? (Tool) savedTool : Tool::draw;
     ghostNotes = settings.getBoolValue ("tune.pianoRoll.ghostNotes", true);
 
     const std::pair<IconButton*, Tool> tools[] = { { &drawButton, Tool::draw }, { &paintButton, Tool::paint },
                                                    { &eraseButton, Tool::erase }, { &selectButton, Tool::select },
-                                                   { &sliceButton, Tool::slice } };
+                                                   { &sliceButton, Tool::slice }, { &chordButton, Tool::chord } };
     int shortcut = 1;
 
     for (auto [button, t] : tools)
@@ -835,6 +898,8 @@ PianoRoll::PianoRoll (Session& s, AppActions& a) : session (s), actions (a)
     session.addListener (this);
     project().addListener (this);
     channelOrPatternChanged();
+    projectTransportSettingsChanged();
+    rebuildChordBox();
     updateToolButtons();
 }
 
@@ -847,6 +912,7 @@ juce::String PianoRoll::toolName (Tool t)
         case Tool::erase:   return "Delete";
         case Tool::select:  return "Select";
         case Tool::slice:   return "Slice";
+        case Tool::chord:   return "Chord";
     }
 
     return {};
@@ -880,6 +946,13 @@ void PianoRoll::updateToolButtons()
     eraseButton.setToggleState (tool == Tool::erase, juce::dontSendNotification);
     selectButton.setToggleState (tool == Tool::select, juce::dontSendNotification);
     sliceButton.setToggleState (tool == Tool::slice, juce::dontSendNotification);
+    chordButton.setToggleState (tool == Tool::chord, juce::dontSendNotification);
+
+    if (chordBox.isVisible() != (tool == Tool::chord))
+    {
+        chordBox.setVisible (tool == Tool::chord);
+        resized();
+    }
     ghostButton.setToggleState (ghostNotes, juce::dontSendNotification);
 
     const bool editable = hasChannel();
@@ -1199,6 +1272,25 @@ void PianoRoll::transposeSelection (int semitones)
     });
 }
 
+void PianoRoll::stepSelectionInScale (int steps)
+{
+    const auto key = projectKey();
+
+    if (! key.has_value())
+        return transposeSelection (steps);
+
+    project().beginUndoStep();
+    const auto targets = selection;
+
+    edit ([&] (te::MidiList& list, juce::UndoManager& um)
+    {
+        for (auto& s : targets)
+            if (auto* n = list.getNoteFor (s))
+                if (const auto p = music::scaleStep (*key, n->getNoteNumber(), steps); p != n->getNoteNumber())
+                    n->setNoteNumber (p, &um);
+    });
+}
+
 void PianoRoll::nudgeSelection (double beats)
 {
     double earliest = std::numeric_limits<double>::max();
@@ -1242,8 +1334,11 @@ bool PianoRoll::keyPressed (const juce::KeyPress& key)
     if (key.getModifiers().isCommandDown() || key.getModifiers().isAltDown())
         return false;
 
-    if (key.isKeyCode (juce::KeyPress::upKey))      { transposeSelection (shift ? 12 : 1); return true; }
-    if (key.isKeyCode (juce::KeyPress::downKey))    { transposeSelection (shift ? -12 : -1); return true; }
+    // Up/Down: a semitone, or with key lock a step of the scale; Shift: an octave.
+    const bool inScale = ! shift && isScaleLocked();
+
+    if (key.isKeyCode (juce::KeyPress::upKey))      { inScale ? stepSelectionInScale (1) : transposeSelection (shift ? 12 : 1); return true; }
+    if (key.isKeyCode (juce::KeyPress::downKey))    { inScale ? stepSelectionInScale (-1) : transposeSelection (shift ? -12 : -1); return true; }
     if (key.isKeyCode (juce::KeyPress::rightKey))   { nudgeSelection (nudge); return true; }
     if (key.isKeyCode (juce::KeyPress::leftKey))    { nudgeSelection (-nudge); return true; }
     if (key.isKeyCode (juce::KeyPress::escapeKey))  { selection.clear(); repaintNotes(); return true; }
@@ -1369,6 +1464,7 @@ void PianoRoll::sessionProjectChanged()
     project().addListener (this);
     shownChannel = {};
     channelOrPatternChanged();
+    projectTransportSettingsChanged();
 }
 
 void PianoRoll::projectNotesChanged()
@@ -1381,7 +1477,60 @@ void PianoRoll::projectNotesChanged()
 void PianoRoll::projectSelectionChanged()       { channelOrPatternChanged(); }
 void PianoRoll::projectPatternsChanged()        { pruneSelection(); updateScrollBars(); repaint(); }
 void PianoRoll::projectStructureChanged()       { repaint(); } // channel names and colours
-void PianoRoll::projectTransportSettingsChanged() { updateScrollBars(); repaint(); }
+void PianoRoll::projectTransportSettingsChanged()
+{
+    // The key and key lock live with the tempo in the project state.
+    const auto key = projectKey();
+    const bool hadKey = shownKey.has_value();
+    shownKey = key;
+
+    if (hadKey != key.has_value())
+        rebuildChordBox();
+
+    updateScrollBars();
+    repaint();
+}
+
+std::optional<music::Key> PianoRoll::projectKey() const
+{
+    return music::parseKey (project().getKey());
+}
+
+bool PianoRoll::isScaleLocked() const
+{
+    return projectKey().has_value() && project().isScaleLocked();
+}
+
+int PianoRoll::fitPitch (int pitch) const
+{
+    const auto key = projectKey();
+    return key.has_value() && project().isScaleLocked() ? music::snapToScale (*key, pitch) : pitch;
+}
+
+void PianoRoll::rebuildChordBox()
+{
+    // The in-key chords are offered only with a project key.
+    chordBox.clear (juce::dontSendNotification);
+    const bool hasKey = projectKey().has_value();
+
+    for (int i = 0; i <= (int) music::Chord::power; ++i)
+    {
+        const auto c = (music::Chord) i;
+
+        if (hasKey || (c != music::Chord::inKeyTriad && c != music::Chord::inKeySeventh))
+            chordBox.addItem (music::chordName (c), i + 1);
+    }
+
+    // Without a key an in-key choice stamps a major triad or major 7th (music::chordNotes),
+    // so the box shows that, and the choice comes back with a key.
+    auto shown = chord;
+
+    if (! hasKey)
+        shown = chord == music::Chord::inKeyTriad ? music::Chord::major
+              : chord == music::Chord::inKeySeventh ? music::Chord::major7 : chord;
+
+    chordBox.setSelectedId ((int) shown + 1, juce::dontSendNotification);
+}
 
 void PianoRoll::updatePlayhead()
 {
@@ -1477,9 +1626,16 @@ void PianoRoll::resized()
             place (*b, bw);
 
         h.removeFromRight (metrics::m);
+
+        if (chordBox.isVisible())  // the chord tool's chord, left of the clipboard
+        {
+            place (chordBox, 118);
+            h.removeFromRight (metrics::m);
+        }
+
         const auto toolsRight = h.getRight();
 
-        for (auto* b : { &sliceButton, &selectButton, &eraseButton, &paintButton, &drawButton })
+        for (auto* b : { &chordButton, &sliceButton, &selectButton, &eraseButton, &paintButton, &drawButton })
             place (*b, bw);
 
         toolsArea = juce::Rectangle<int>::leftTopRightBottom (h.getRight(), headerArea.getY(), toolsRight, headerArea.getBottom());

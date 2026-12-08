@@ -602,8 +602,12 @@ public:
                 newDetail << juce::String::fromUTF8 ("  \xc2\xb7  ") << effects << (effects == 1 ? " effect" : " effects");
         }
 
-        if (project().isChannelFrozen (*track))
-            newDetail = "Frozen" + juce::String::fromUTF8 ("  \xc2\xb7  ") + newDetail;
+        // Frozen (by hand or by auto-freeze): a snowflake before the detail line.
+        const bool isFrozen = project().isChannelFrozen (*track);
+
+        if (isFrozen)
+            newDetail = (owner.actions.isAutoFrozen (*track) ? "Auto-frozen" : "Frozen")
+                          + juce::String::fromUTF8 ("  \xc2\xb7  ") + newDetail;
 
         windowButton.setEnabled (instrument != nullptr && ! missing);
 
@@ -613,10 +617,11 @@ public:
         if (routeTip != route.getTooltip())
             route.setTooltip (routeTip);
 
-        if (newDetail != detail || missing != instrumentMissing || colour != track->getColour())
+        if (newDetail != detail || missing != instrumentMissing || colour != track->getColour() || isFrozen != frozen)
         {
             detail = newDetail;
             instrumentMissing = missing;
+            frozen = isFrozen;
             colour = track->getColour();
             steps.refresh();
             repaint();
@@ -661,9 +666,17 @@ public:
         g.setColour (colour);
         g.fillRoundedRectangle (r.removeFromLeft (4.0f).reduced (0.0f, 9.0f).translated (4.0f, 0.0f), 2.0f);
 
+        auto detailText = detailArea.toFloat();
+
+        if (frozen)
+        {
+            icons::draw (g, "snowflake", detailText.removeFromLeft (11.0f).withHeight (11.0f).translated (0.0f, 1.5f), c.accent);
+            detailText.removeFromLeft (4.0f);
+        }
+
         g.setColour (instrumentMissing ? c.danger : c.textSecondary);
         g.setFont (fonts::regular (fonts::caption));
-        g.drawText (detail, detailArea, juce::Justification::topLeft, true);
+        g.drawText (detail, detailText, juce::Justification::topLeft, true);
     }
 
     void resized() override
@@ -793,7 +806,7 @@ private:
     StepStrip steps;
     Knob pan;
     juce::String detail;
-    bool instrumentMissing = false;
+    bool instrumentMissing = false, frozen = false;
     juce::Colour colour;
     juce::Rectangle<int> detailArea;
     bool selectOnMouseUp = false;

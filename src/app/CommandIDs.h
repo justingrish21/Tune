@@ -130,6 +130,14 @@ enum : int
     cycleCountIn,
     toggleRecordMode,
     toggleQuantizeOnRecord,
+
+    // v0.11
+    showCommandPalette,
+    showKeyMenu,
+    toggleScaleLock,
+    pianoRollChord,
+    toggleAutoFreeze,
+    showVersions,
 };
 
 } // namespace tune::commands

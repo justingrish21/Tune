@@ -86,4 +86,5 @@ namespace tune::ids
 
     // The project key (TUNE/projectKey: "Am", "F#"; see music::keyName).
     inline const juce::Identifier projectKey ("projectKey");
+    inline const juce::Identifier scaleLock ("scaleLock");
 }

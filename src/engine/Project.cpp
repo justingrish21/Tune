@@ -368,6 +368,37 @@ juce::String Project::detectKey() const
     return k.has_value() ? music::keyName (*k) : juce::String();
 }
 
+bool Project::isScaleLocked() const
+{
+    return tuneState[ids::scaleLock];
+}
+
+void Project::setScaleLocked (bool locked)
+{
+    if (locked != isScaleLocked())
+    {
+        if (locked)
+            tuneState.setProperty (ids::scaleLock, true, &edit->getUndoManager());
+        else
+            tuneState.removeProperty (ids::scaleLock, &edit->getUndoManager());
+    }
+}
+
+int Project::fitSamplerToKey (te::AudioTrack& track, const juce::String& sampleKey, bool oneShot)
+{
+    const auto from = music::parseKey (sampleKey);
+    const auto to = music::parseKey (getKey());
+    auto* sampler = dynamic_cast<SamplerPlugin*> (getInstrument (track));
+
+    if (! from || ! to || sampler == nullptr)
+        return 0;
+
+    const auto shift = oneShot ? music::semitonesToTonic (*from, *to) : music::semitonesToKey (*from, *to);
+    sampler->state.setProperty ("tune", (float) shift, &edit->getUndoManager());
+    sampler->tuneParam->updateFromAttachedValue();
+    return shift;
+}
+
 int Project::getTimeSigNumerator() const    { return edit->tempoSequence.getTimeSig (0)->numerator; }
 int Project::getTimeSigDenominator() const  { return edit->tempoSequence.getTimeSig (0)->denominator; }
 

@@ -1,12 +1,14 @@
 #pragma once
 
 #include "TracktionIncludes.h"
+#include "SampleLibrary.h"
 
 namespace tune
 {
 class PluginCatalog;
 class SamplePreview;
 class SampleLibrary;
+class SampleAnalyser;
 
 /**
     Tracktion's UI hooks for an engine without windows: long tasks (freezing a track) run to
@@ -33,7 +35,8 @@ public:
     Message-thread object. Nothing here runs on the audio thread: Tracktion owns the
     audio graph and Tune only talks to it through Tracktion's thread-safe APIs.
 */
-class TuneEngine  : private juce::ChangeListener
+class TuneEngine  : private juce::ChangeListener,
+                    private SampleLibrary::Listener
 {
 public:
     struct Options
@@ -59,6 +62,8 @@ public:
     /// Auditions files from the sample browser.
     SamplePreview& getSamplePreview() noexcept  { return *samplePreview; }
     SampleLibrary& getSampleLibrary() noexcept  { return *sampleLibrary; }
+    /// Key, tempo and tags of the library's samples, worked out in the background and cached.
+    SampleAnalyser& getSampleAnalyser() noexcept { return *sampleAnalyser; }
 
     /// Tune's own preferences live in the same file as Tracktion's settings, under "tune." keys.
     juce::PropertiesFile& getSettings();
@@ -86,6 +91,9 @@ private:
     std::unique_ptr<PluginCatalog> pluginCatalog;
     std::unique_ptr<SamplePreview> samplePreview;
     std::unique_ptr<SampleLibrary> sampleLibrary;
+    std::unique_ptr<SampleAnalyser> sampleAnalyser;
+
+    void sampleIndexChanged() override;
 
     void setUpMidiDevices();
     void enableMidiDevices(); // again whenever Tracktion rescans: its devices appear after a scan

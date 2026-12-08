@@ -2,11 +2,13 @@
 #include "CommandIDs.h"
 #include "CrashReporter.h"
 #include "engine/Music.h"
+#include "engine/SampleAnalysis.h"
 #include "ui/design/Theme.h"
 #include "ui/panels/AudioSettings.h"
 #include "ui/panels/PluginManager.h"
 #include "ui/panels/PluginWindow.h"
 #include "ui/panels/ExportPanel.h"
+#include "ui/panels/VersionsPanel.h"
 #include "ui/panels/AboutPanel.h"
 #include "ui/panels/SamplerEditor.h"
 
@@ -95,6 +97,7 @@ MainComponent::MainComponent (Session& s, juce::ApplicationCommandManager& cm, C
     transport.setPanelStates (browserShown, inspectorShown);
 
     session.addListener (this);
+    createAutoFreeze();
     startTimerHz (4);
 
     crash::setStateProvider ([this] { return describeStateForCrashReport(); });
@@ -149,8 +152,11 @@ MainComponent::~MainComponent()
     juce::Desktop::getInstance().removeFocusChangeListener (this);
     exportWindow.reset();
     session.removeListener (this);
+    activityWatcher.reset();
+    autoFreeze.reset();
     audioSettingsWindow.reset();
     aboutWindow.reset();
+    versionsWindow.reset();
     pluginManagerWindow.reset();
 }
 
@@ -174,6 +180,9 @@ void MainComponent::paintOverChildren (juce::Graphics&)
 void MainComponent::resized()
 {
     auto r = getLocalBounds();
+
+    if (palette != nullptr)
+        palette->setBounds (r);
 
    #if ! JUCE_MAC
     menuBar.setBounds (r.removeFromTop (menuBarHeight));
@@ -223,10 +232,63 @@ void MainComponent::updateWindowTitle()
     }
 }
 
+void MainComponent::sessionProjectAboutToChange()
+{
+    autoFreeze.reset();
+}
+
 void MainComponent::sessionProjectChanged()
 {
+    createAutoFreeze();
     updateWindowTitle();
     commandManager.commandStatusChanged();
+}
+
+//==============================================================================
+/** Any mouse or key event in Tune: the user is busy, so auto-freeze waits. */
+struct MainComponent::ActivityWatcher  : public juce::MouseListener,
+                                         public juce::KeyListener
+{
+    explicit ActivityWatcher (MainComponent& o) : owner (o)
+    {
+        juce::Desktop::getInstance().addGlobalMouseListener (this);
+        owner.addKeyListener (this);
+    }
+
+    ~ActivityWatcher() override
+    {
+        owner.removeKeyListener (this);
+        juce::Desktop::getInstance().removeGlobalMouseListener (this);
+    }
+
+    void poke()                                                         { if (owner.autoFreeze != nullptr) owner.autoFreeze->userActivity(); }
+    void mouseMove (const juce::MouseEvent&) override                   { poke(); }
+    void mouseDown (const juce::MouseEvent&) override                   { poke(); }
+    void mouseDrag (const juce::MouseEvent&) override                   { poke(); }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override { poke(); }
+    bool keyPressed (const juce::KeyPress&, juce::Component*) override  { poke(); return false; }
+
+    MainComponent& owner;
+};
+
+void MainComponent::createAutoFreeze()
+{
+    autoFreeze = std::make_unique<AutoFreeze> (session.project());
+    autoFreeze->onChange = [this] (te::AudioTrack& track, bool frozen)
+    {
+        flash (frozen ? "Froze " + track.getName() + " to save CPU. It unfreezes when you touch it."
+                      : "Unfroze " + track.getName() + ".");
+        commandManager.commandStatusChanged();
+    };
+    autoFreeze->setEnabled (session.engine().getSettings().getBoolValue ("tune.autoFreeze", true));
+
+    if (activityWatcher == nullptr)
+        activityWatcher = std::make_unique<ActivityWatcher> (*this);
+}
+
+bool MainComponent::isAutoFrozen (const te::AudioTrack& track) const
+{
+    return autoFreeze != nullptr && autoFreeze->isAutoFrozen (track);
 }
 
 void MainComponent::timerCallback()
@@ -323,8 +385,36 @@ void MainComponent::addSamplerChannel (const juce::File& file)
     p.beginUndoStep();
     juce::String error;
 
-    if (p.addSamplerChannel (file, error) == nullptr)
+    if (auto* track = p.addSamplerChannel (file, error))
+        fitSampleToKey (*track, file);
+    else
         flash (error);
+}
+
+void MainComponent::fitSampleToKey (te::AudioTrack& track, const juce::File& file)
+{
+    // Key lock: a tonal sample goes into the project key (drums are left alone). The analysis
+    // is cached by the browser; a file it hasn't met yet is analysed now.
+    auto& p = session.project();
+
+    if (! p.isScaleLocked() || p.getKey().isEmpty())
+        return;
+
+    const auto info = session.engine().getSampleAnalyser().getOrAnalyse (file);
+
+    if (! info.has_value() || info->key.isEmpty())
+        return;
+
+    for (auto drum : { "kick", "snare", "clap", "hat", "perc" })
+        if (info->tags.contains (drum))
+            return;
+
+    const bool oneShot = ! info->tags.contains ("loop") && info->bpm <= 0.0;
+
+    if (const auto shift = p.fitSamplerToKey (track, info->key, oneShot); shift != 0)
+        flash ("Pitched " + file.getFileNameWithoutExtension() + (shift > 0 ? " up " : " down ")
+               + juce::String (std::abs (shift)) + (std::abs (shift) == 1 ? " semitone" : " semitones")
+               + " from " + info->key + " to fit " + p.getKey() + ".");
 }
 
 void MainComponent::setChannelSample (te::EditItemID trackID, const juce::File& file)
@@ -336,7 +426,9 @@ void MainComponent::setChannelSample (te::EditItemID trackID, const juce::File& 
         p.beginUndoStep();
         juce::String error;
 
-        if (! p.setChannelSample (*track, file, error))
+        if (p.setChannelSample (*track, file, error))
+            fitSampleToKey (*track, file);
+        else
             flash (error);
     }
 }
@@ -353,6 +445,20 @@ void MainComponent::showAbout()
                                                      session.engine().getSettings(), "tune.window.about",
                                                      juce::Point<int> (360, 290));
     aboutWindow->onClose = [this] { aboutWindow.reset(); };
+}
+
+void MainComponent::showVersions()
+{
+    if (versionsWindow != nullptr)
+    {
+        versionsWindow->toFront (true);
+        return;
+    }
+
+    versionsWindow = std::make_unique<ui::PanelWindow> ("Versions", std::make_unique<ui::VersionsPanel> (session),
+                                                        session.engine().getSettings(), "tune.window.versions",
+                                                        juce::Point<int> (420, 520));
+    versionsWindow->onClose = [this] { versionsWindow.reset(); };
 }
 
 void MainComponent::showAudioSettings()
@@ -687,6 +793,189 @@ void MainComponent::showExport()
     exportWindow->onClose = [this] { exportWindow.reset(); };
 }
 
+void MainComponent::showKeyMenu()
+{
+    auto& p = session.project();
+    const auto current = p.getKey();
+
+    auto setKey = [this] (const juce::String& key)
+    {
+        auto& project = session.project();
+        project.beginUndoStep();
+        project.setKey (key);
+        flash (key.isEmpty() ? juce::String ("No project key.") : "Project key: " + key + ".");
+    };
+
+    juce::PopupMenu m;
+    m.addSectionHeader ("Project Key");
+    m.addItem (juce::PopupMenu::Item ("No Key").setTicked (current.isEmpty()).setAction ([setKey] { setKey ({}); }));
+
+    if (const auto detected = p.detectKey(); detected.isNotEmpty())
+        m.addItem (juce::PopupMenu::Item ("Detect From Notes (" + detected + ")").setAction ([setKey, detected] { setKey (detected); }));
+
+    m.addSeparator();
+
+    for (bool minor : { false, true })
+    {
+        juce::PopupMenu keys;
+
+        for (int tonic = 0; tonic < 12; ++tonic)
+        {
+            const auto name = music::keyName ({ tonic, minor });
+            keys.addItem (juce::PopupMenu::Item (name).setTicked (name == current).setAction ([setKey, name] { setKey (name); }));
+        }
+
+        const bool holdsCurrent = current.isNotEmpty() && current.endsWithChar ('m') == minor;
+        m.addSubMenu (minor ? "Minor" : "Major", keys, true, nullptr, holdsCurrent);
+    }
+
+    m.addSeparator();
+    m.addCommandItem (&commandManager, commands::toggleScaleLock);
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&transport.getKeyField()));
+}
+
+void MainComponent::showCommandPalette()
+{
+    if (palette != nullptr)
+    {
+        palette->focus();
+        return;
+    }
+
+    using Item = ui::CommandPalette::Item;
+    std::vector<Item> items;
+    auto& p = session.project();
+
+    // Commands, with their shortcuts; disabled ones (nothing to act on) are left out.
+    juce::Array<juce::CommandID> ids;
+    getAllCommands (ids);
+
+    for (auto id : ids)
+    {
+        if (id == commands::showCommandPalette)
+            continue;
+
+        juce::ApplicationCommandInfo info (id);
+        getCommandInfo (id, info);
+
+        if ((info.flags & juce::ApplicationCommandInfo::isDisabled) != 0 || info.shortName.isEmpty())
+            continue;
+
+        const auto keys = commandManager.getKeyMappings()->getKeyPressesAssignedToCommand (id);
+        items.push_back ({ "Command", info.shortName.trimCharactersAtEnd ("."),
+                           keys.isEmpty() ? juce::String() : keys.getFirst().getTextDescriptionWithIcons(),
+                           "cmd:" + juce::String (id),
+                           [this, id] { commandManager.invokeDirectly (id, true); } });
+    }
+
+    // Plugins: an instrument adds a channel, an effect goes on the selected channel or insert.
+    auto& catalog = session.engine().getPluginCatalog();
+
+    for (auto& desc : catalog.getPlugins())
+    {
+        if (catalog.isDisabled (PluginCatalog::idOf (desc)))
+            continue;
+
+        const auto instrument = desc.isInstrument;
+        items.push_back ({ instrument ? "Instrument" : "Effect", desc.name,
+                           PluginCatalog::formatLabelOf (desc) + (desc.manufacturerName.isNotEmpty() ? juce::String::fromUTF8 (" \xc2\xb7 ") + desc.manufacturerName : juce::String()),
+                           "plugin:" + PluginCatalog::idOf (desc),
+                           [this, desc, instrument] { if (instrument) addInstrument (desc); else addEffect (desc); } });
+    }
+
+    // Channels, patterns and inserts: choosing one selects it. Looked up again by ID when run.
+    auto trackAction = [this] (te::EditItemID trackID, bool isInsert)
+    {
+        return [this, trackID, isInsert]
+        {
+            auto& project = session.project();
+
+            if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (project.getEdit(), trackID)))
+            {
+                if (isInsert)
+                {
+                    project.setSelectedMixerTrack (t);
+                    flash ("Selected " + t->getName() + " in the mixer.");
+                }
+                else
+                {
+                    project.setSelectedChannel (t);
+                    flash ("Selected " + t->getName() + ".");
+                }
+            }
+        };
+    };
+
+    for (auto* t : p.getChannels())
+        items.push_back ({ "Channel", t->getName(), {}, "channel:" + t->itemID.toString(), trackAction (t->itemID, false) });
+
+    for (auto* insert : p.getInserts())
+        items.push_back ({ "Insert", insert->getName(), {}, "insert:" + insert->itemID.toString(), trackAction (insert->itemID, true) });
+
+    for (auto id : p.getPatternIds())
+        items.push_back ({ "Pattern", p.getPatternName (id), {}, "pattern:" + juce::String (id),
+                           [this, id] { session.project().setCurrentPattern (id); } });
+
+    auto& settings = session.engine().getSettings();
+    juce::StringArray recent;
+    recent.addLines (settings.getValue ("tune.palette.recent"));
+    recent.removeEmptyStrings();
+
+    palette = std::make_unique<ui::CommandPalette> (std::move (items), recent);
+
+    // Samples are searched in the library's index as you type.
+    palette->searchMore = [this] (const juce::String& query)
+    {
+        std::vector<Item> found;
+
+        for (auto& file : session.engine().getSampleLibrary().search (query, 30))
+            found.push_back ({ "Sample", file.getFileName(), file.getParentDirectory().getFileName(),
+                               "sample:" + file.getFullPathName(), [this, file] { addSamplerChannel (file); } });
+
+        return found;
+    };
+
+    palette->onChosen = [this] (const Item& item)
+    {
+        auto& st = session.engine().getSettings();
+        juce::StringArray keys;
+        keys.addLines (st.getValue ("tune.palette.recent"));
+        keys.removeEmptyStrings();
+        keys.removeString (item.key);
+        keys.insert (0, item.key);
+
+        while (keys.size() > 30)
+            keys.remove (keys.size() - 1);
+
+        st.setValue ("tune.palette.recent", keys.joinIntoString ("\n"));
+
+        // Close first (the action may open a window or move focus), then run it.
+        auto run = item.run;
+        closeCommandPalette();
+
+        if (run)
+            run();
+    };
+
+    palette->onDismiss = [this] { closeCommandPalette(); };
+
+    addAndMakeVisible (*palette);
+    palette->setBounds (getLocalBounds());
+    palette->focus();
+}
+
+void MainComponent::closeCommandPalette()
+{
+    if (palette == nullptr)
+        return;
+
+    // Called from the palette's own callbacks: hide it now, delete it after they return.
+    auto* closing = palette.release();
+    removeChildComponent (closing);
+    juce::MessageManager::callAsync ([closing] { delete closing; });
+}
+
 void MainComponent::flash (const juce::String& message)
 {
     statusBar.flash (message);
@@ -827,7 +1116,8 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& ids)
                     zoomIn, zoomOut,
                     toggleBrowser, toggleInspector, findPlugin, findSample, addSampleFolder, commands::toggleAppearance,
                     commands::showAudioSettings, commands::showPluginManager, scanForPlugins, commands::showAbout,
-                    toggleTypingKeyboard, octaveDown, octaveUp });
+                    toggleTypingKeyboard, octaveDown, octaveUp, commands::showCommandPalette,
+                    commands::showKeyMenu, toggleScaleLock, pianoRollChord, toggleAutoFreeze, commands::showVersions });
 }
 
 void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -868,6 +1158,10 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case exportAudio:
             info.setInfo ("Export...", "Export the song or the current pattern as WAV, MP3 and stems", "File", 0);
             info.addDefaultKeypress ('r', cmd);
+            break;
+        case commands::showVersions:
+            info.setInfo ("Versions...", "The project's version history: compare (A/B) or restore an earlier version", "File", 0);
+            info.addDefaultKeypress ('h', cmd | alt);
             break;
 
         case undo:
@@ -1029,6 +1323,13 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.addDefaultKeypress ('f', alt | shift);
             info.setActive (hasChannel);
             info.setTicked (hasChannel && p.isChannelFrozen (*selected));
+            break;
+        case toggleAutoFreeze:
+            info.setInfo ("Auto-Freeze Idle Channels",
+                          "Freeze heavy channels nobody has touched for a while (while stopped and you're away), and unfreeze them when touched",
+                          "Channel", 0);
+            info.addDefaultKeypress ('f', cmd | alt | shift);
+            info.setTicked (autoFreeze != nullptr && autoFreeze->isEnabled());
             break;
         case commands::bounceChannel:
             info.setInfo ("Bounce Pattern to Sampler", "Render the selected channel's notes in this pattern to a sample on a new channel", "Channel", 0);
@@ -1287,6 +1588,22 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setTicked (pianoRoll.getTool() == tool);
             break;
         }
+        case pianoRollChord:
+            info.setInfo ("Chord Tool", "Piano roll tool: click to stamp a chord (in the project key when there is one)", "Piano Roll", 0);
+            info.addDefaultKeypress ('6', alt);
+            info.setTicked (pianoRoll.getTool() == ui::PianoRoll::Tool::chord);
+            break;
+        case commands::showKeyMenu:
+            info.setInfo ("Project Key...", "Choose the project key, or detect it from the notes", "Pattern", 0);
+            info.addDefaultKeypress ('k', cmd | shift);
+            break;
+        case toggleScaleLock:
+            info.setInfo ("Key Lock", "Keep piano roll notes in the project key's scale, and pitch samples dropped on a sampler into the key",
+                          "Pattern", 0);
+            info.addDefaultKeypress ('k', cmd | alt);
+            info.setActive (session.project().getKey().isNotEmpty());
+            info.setTicked (session.project().getKey().isNotEmpty() && session.project().isScaleLocked());
+            break;
         case toggleGhostNotes:
             info.setInfo ("Ghost Notes", "Show the other channels' notes in the piano roll, faded", "Piano Roll", 0);
             info.addDefaultKeypress ('g', alt);
@@ -1332,6 +1649,10 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case findPlugin:
             info.setInfo ("Find Plugin", "Search the plugin browser", "View", 0);
             info.addDefaultKeypress ('f', cmd);
+            break;
+        case commands::showCommandPalette:
+            info.setInfo ("Command Palette...", "Search commands, plugins, samples, channels, patterns and inserts", "View", 0);
+            info.addDefaultKeypress ('k', cmd);
             break;
         case findSample:
             info.setInfo ("Find Sample", "Search the sample browser", "View", 0);
@@ -1390,6 +1711,9 @@ bool MainComponent::perform (const InvocationInfo& info)
 {
     crash::noteAction (commandManager.getNameOfCommand (info.commandID));
 
+    if (autoFreeze != nullptr)
+        autoFreeze->userActivity();   // a shortcut is the user at work too
+
     using namespace commands;
     auto& p = session.project();
     auto* ed = editor();
@@ -1401,6 +1725,8 @@ bool MainComponent::perform (const InvocationInfo& info)
         case saveProject:           session.save ([this] (bool ok) { if (ok) flash ("Saved " + session.project().getName() + "."); }); break;
         case saveProjectAs:         session.saveAs ([this] (bool ok) { if (ok) flash ("Saved " + session.project().getName() + "."); }); break;
         case exportAudio:           showExport(); break;
+        case commands::showVersions: showVersions(); break;
+        case commands::showCommandPalette: showCommandPalette(); break;
 
         case undo:                  p.undo(); break;
         case redo:                  p.redo(); break;
@@ -1748,6 +2074,29 @@ bool MainComponent::perform (const InvocationInfo& info)
         case pianoRollErase:
         case pianoRollSelect:
         case pianoRollSlice:        pianoRoll.setTool ((ui::PianoRoll::Tool) (info.commandID - pianoRollDraw)); break;
+        case pianoRollChord:        pianoRoll.setTool (ui::PianoRoll::Tool::chord); break;
+        case toggleAutoFreeze:
+        {
+            const bool on = ! session.engine().getSettings().getBoolValue ("tune.autoFreeze", true);
+            session.engine().getSettings().setValue ("tune.autoFreeze", on);
+
+            if (autoFreeze != nullptr)
+                autoFreeze->setEnabled (on);
+
+            flash (on ? "Auto-freeze on: heavy channels you leave alone are frozen while Tune is idle."
+                      : "Auto-freeze off.");
+            break;
+        }
+        case commands::showKeyMenu: showKeyMenu(); break;
+        case toggleScaleLock:
+        {
+            auto& project = session.project();
+            project.beginUndoStep();
+            project.setScaleLocked (! project.isScaleLocked());
+            flash (project.isScaleLocked() ? "Key lock on: notes stay in " + project.getKey() + ", and samples are pitched into it."
+                                     : juce::String ("Key lock off."));
+            break;
+        }
         case toggleGhostNotes:      pianoRoll.setGhostNotesShown (! pianoRoll.areGhostNotesShown()); break;
         case zoomIn:                if (ed != nullptr) ed->zoom (1.25); break;
         case zoomOut:               if (ed != nullptr) ed->zoom (0.8); break;
@@ -1820,6 +2169,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSeparator();
             m.addCommandItem (&commandManager, saveProject);
             m.addCommandItem (&commandManager, saveProjectAs);
+            m.addCommandItem (&commandManager, commands::showVersions);
             m.addSeparator();
             m.addCommandItem (&commandManager, exportAudio);
            #if ! JUCE_MAC
@@ -1863,6 +2213,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSeparator();
             m.addCommandItem (&commandManager, commands::freezeChannel);
             m.addCommandItem (&commandManager, commands::bounceChannel);
+            m.addCommandItem (&commandManager, toggleAutoFreeze);
             m.addSeparator();
             m.addCommandItem (&commandManager, fillEach2Steps);
             m.addCommandItem (&commandManager, fillEach4Steps);
@@ -1887,6 +2238,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSeparator();
             m.addCommandItem (&commandManager, previousPattern);
             m.addCommandItem (&commandManager, nextPattern);
+            m.addSeparator();
+            m.addCommandItem (&commandManager, commands::showKeyMenu);
+            m.addCommandItem (&commandManager, toggleScaleLock);
             m.addSeparator();
             m.addCommandItem (&commandManager, deletePattern);
             break;
@@ -1941,7 +2295,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSeparator();
             {
                 juce::PopupMenu tools;
-                for (auto t : { pianoRollDraw, pianoRollPaint, pianoRollErase, pianoRollSelect, pianoRollSlice })
+                for (auto t : { pianoRollDraw, pianoRollPaint, pianoRollErase, pianoRollSelect, pianoRollSlice, pianoRollChord })
                     tools.addCommandItem (&commandManager, t);
                 tools.addSeparator();
                 tools.addCommandItem (&commandManager, toggleGhostNotes);
@@ -1955,6 +2309,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (&commandManager, toggleInspector);
             m.addCommandItem (&commandManager, findPlugin);
             m.addCommandItem (&commandManager, findSample);
+            m.addCommandItem (&commandManager, commands::showCommandPalette);
             m.addCommandItem (&commandManager, addSampleFolder);
             m.addSeparator();
             m.addCommandItem (&commandManager, commands::toggleAppearance);

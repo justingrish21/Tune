@@ -86,6 +86,10 @@ TransportBar::TransportBar (Session& s, juce::ApplicationCommandManager& cm)
         addAndMakeVisible (f);
     }
 
+    // The project key: a click shows the key menu (Project Key command).
+    keyField.onClick = [this] { invoke (commands::showKeyMenu); };
+    addAndMakeVisible (keyField);
+
     addAndMakeVisible (masterMeter);
 
     session.addListener (this);
@@ -133,6 +137,14 @@ void TransportBar::updateTooltips()
         modeTip << "  (" << modeKeys.getFirst().getTextDescriptionWithIcons() << ")";
 
     modeSwitch.setTooltip (modeTip);
+
+    juce::String keyTip = "Project key: shades the piano roll rows outside its scale. Key lock keeps notes in it";
+    const auto keyKeys = commands.getKeyMappings()->getKeyPressesAssignedToCommand (commands::showKeyMenu);
+
+    if (! keyKeys.isEmpty())
+        keyTip << "  (" << keyKeys.getFirst().getTextDescriptionWithIcons() << ")";
+
+    keyField.setTooltip (keyTip);
     juce::String stopTip = "Stop";
     const auto playKeys = commands.getKeyMappings()->getKeyPressesAssignedToCommand (commands::playStop);
 
@@ -181,6 +193,57 @@ void TransportBar::refreshFields()
 {
     for (auto* f : { &bpmField, &numeratorField, &denominatorField, &loopBarsField })
         f->refresh();
+
+    keyField.set (session.project().getKey(), session.project().isScaleLocked());
+}
+
+//==============================================================================
+TransportBar::KeyField::KeyField()
+{
+    setRepaintsOnMouseActivity (true);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void TransportBar::KeyField::set (const juce::String& newKey, bool newLocked)
+{
+    newLocked = newLocked && newKey.isNotEmpty();
+
+    if (newKey != key || newLocked != locked)
+    {
+        key = newKey;
+        locked = newLocked;
+        repaint();
+    }
+}
+
+void TransportBar::KeyField::paint (juce::Graphics& g)
+{
+    const auto& c = colours();
+    auto r = getLocalBounds().toFloat();
+
+    if (isMouseOver())   // like the readout's value fields: only hovering shows the field
+    {
+        g.setColour (c.textPrimary.withAlpha (0.06f));
+        g.fillRoundedRectangle (r, 6.0f);
+    }
+
+    const auto font = fonts::monoMedium (fonts::body);
+    const auto text = key.isNotEmpty() ? key : juce::String::fromUTF8 ("\xe2\x80\x93");   // an en dash
+    const auto textW = fonts::tabularWidth (text, font);
+    const auto lockW = locked ? 12.0f : 0.0f;
+    auto content = r.withSizeKeepingCentre (textW + lockW, r.getHeight());
+
+    g.setColour (key.isNotEmpty() ? c.textPrimary : c.textSecondary);
+    fonts::drawTabular (g, text, font, content.removeFromLeft (textW), juce::Justification::centred);
+
+    if (locked)
+        icons::draw (g, "lock", content.withSizeKeepingCentre (10.0f, 10.0f).translated (2.0f, 0.0f), c.accent);
+}
+
+void TransportBar::KeyField::mouseUp (const juce::MouseEvent& e)
+{
+    if (e.mouseWasClicked() && contains (e.getPosition()) && onClick)
+        onClick();
 }
 
 void TransportBar::refreshButtons()
@@ -304,6 +367,7 @@ void TransportBar::paint (juce::Graphics& g)
     g.setColour (c.textSecondary);
     g.drawText ("BPM", bpmCaption, juce::Justification::centred, false);
     g.drawText ("TIME", sigCaption, juce::Justification::centred, false);
+    g.drawText ("KEY", keyCaption, juce::Justification::centred, false);
 
     g.setColour (c.textSecondary);
     g.setFont (fonts::mono (fonts::body));
@@ -352,8 +416,10 @@ void TransportBar::resized()
 
     // Left: the project name takes what the rest leaves (up to 180 px).
     const int modeW = modeSwitch.getIdealWidth (controlH);
+    const int keyFieldWidth = 52;   // "C#m" and a lock
     const int readoutW = 118 + 1 + bpmField.getIdealWidth() + 8 + 1
-                         + numeratorField.getIdealWidth() + 12 + denominatorField.getIdealWidth() + 8;
+                         + numeratorField.getIdealWidth() + 12 + denominatorField.getIdealWidth() + 8
+                         + 1 + keyFieldWidth + 8;
     const int leftNeeded = 38 + 8 + 34 + 6 + 34 + metrics::l + readoutW + metrics::m + modeW + metrics::m
                            + patternSelector.getIdealWidth() + 6 + loopBarsField.getIdealWidth() + 6 + 30 + 30;
     const int projectW = juce::jlimit (0, 180, r.getWidth() - leftNeeded - metrics::l);
@@ -392,6 +458,13 @@ void TransportBar::resized()
         denominatorField.setBounds (den);
         const auto sig = num.getUnion (den);
         sigCaption = { sig.getX(), sig.getBottom(), sig.getWidth(), 12 };
+        block.removeFromLeft (4);
+        readoutDividers[2] = block.removeFromLeft (1).reduced (0, 8);
+        block.removeFromLeft (4);
+
+        auto key = fieldRow (keyFieldWidth);
+        keyField.setBounds (key);
+        keyCaption = { key.getX(), key.getBottom(), key.getWidth(), 12 };
     }
     r.removeFromLeft (metrics::m);
 

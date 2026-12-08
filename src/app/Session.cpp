@@ -7,7 +7,8 @@ static constexpr const char* lastFolderKey = "tune.lastProjectFolder";
 static constexpr const char* reopeningKey = "tune.reopeningProject";
 
 Session::Session (TuneEngine& e, LiveInput& l)
-    : tuneEngine (e), live (l), autosave (e.getSettingsFolder().getChildFile ("Autosave"))
+    : tuneEngine (e), live (l), autosave (e.getSettingsFolder().getChildFile ("Autosave")),
+      versions (e.getSettingsFolder().getChildFile ("Versions"))
 {
     recentFiles.setMaxNumberOfItems (10);
     recentFiles.restoreFromString (tuneEngine.getSettings().getValue (recentFilesKey));
@@ -22,9 +23,102 @@ Session::Session (TuneEngine& e, LiveInput& l)
 Session::~Session()
 {
     live.routeTo (nullptr, nullptr);
+    versions.setProject (nullptr);
+    dropComparison();
 
     if (current != nullptr)
         current->removeListener (this);
+}
+
+//==============================================================================
+bool Session::loadVersion (const juce::File& versionFile)
+{
+    // A version loads like crash recovery: same file, marked as unsaved.
+    juce::String error;
+    auto loaded = Project::loadRecovered (tuneEngine, versionFile, current->getFile(), error);
+
+    if (loaded == nullptr)
+    {
+        showError ("Couldn't open that version", error);
+        return false;
+    }
+
+    const juce::ScopedValueSetter<bool> swapping (swappingVersions, true);
+    setProject (std::move (loaded));
+    return true;
+}
+
+bool Session::restoreVersion (const juce::File& versionFile)
+{
+    if (isComparing())
+        endCompare (true);
+
+    versions.snapshot ("Before restore");
+
+    return loadVersion (versionFile);
+}
+
+bool Session::beginCompare (const juce::File& versionFile)
+{
+    if (isComparing())
+        endCompare (false);
+
+    // A is the work as it is now, kept aside in a file of its own.
+    auto xml = current->createSnapshot();
+    const auto stash = tuneEngine.getSettingsFolder().getChildFile ("Versions").getChildFile ("Compare A.tune");
+
+    if (xml == nullptr || ! stash.getParentDirectory().createDirectory() || ! xml->writeTo (stash))
+    {
+        showError ("Couldn't compare", "The current work couldn't be put aside in " + stash.getFullPathName() + ".");
+        return false;
+    }
+
+    compareA = stash;
+    compareB = versionFile;
+
+    if (! loadVersion (versionFile))
+    {
+        dropComparison();
+        return false;
+    }
+
+    showingB = true;
+    listeners.call ([] (Listener& l) { l.sessionProjectChanged(); });   // the panel shows the comparison
+    return true;
+}
+
+bool Session::showCompared (bool showB)
+{
+    if (! isComparing() || showB == showingB)
+        return isComparing();
+
+    if (! loadVersion (showB ? compareB : compareA))
+        return false;
+
+    showingB = showB;
+    listeners.call ([] (Listener& l) { l.sessionProjectChanged(); });
+    return true;
+}
+
+void Session::endCompare (bool keepB)
+{
+    if (! isComparing())
+        return;
+
+    if (keepB != showingB)
+        showCompared (keepB);
+
+    dropComparison();
+    listeners.call ([] (Listener& l) { l.sessionProjectChanged(); });
+}
+
+void Session::dropComparison()
+{
+    if (compareA != juce::File())
+        compareA.deleteFile();
+
+    compareA = compareB = {};
+    showingB = false;
 }
 
 juce::File Session::autosaveFolder() const
@@ -53,6 +147,7 @@ void Session::start (const juce::File& fileToOpen)
     }
 
     autosave.setProject (current.get());
+    versions.setProject (current.get());
     routeLiveInput();
     openAfterFirstPaint (file);
 }
@@ -138,6 +233,7 @@ void Session::offerRecovery (const Autosave::Recovery& recovery, const juce::Fil
 
         Autosave::discardRecovery (self->autosaveFolder());
         self->autosave.setProject (self->current.get());
+        self->versions.setProject (self->current.get());
         self->routeLiveInput();
 
         self->openAfterFirstPaint (fileToOpenOtherwise);
@@ -153,6 +249,10 @@ void Session::setProject (std::unique_ptr<Project> p)
 
     live.routeTo (nullptr, nullptr);
     autosave.setProject (nullptr);
+    versions.setProject (nullptr);
+
+    if (! swappingVersions)
+        dropComparison();   // another project: the comparison is over
 
     if (current != nullptr)
     {
@@ -167,6 +267,7 @@ void Session::setProject (std::unique_ptr<Project> p)
     current->addListener (this);
 
     autosave.setProject (current.get());
+    versions.setProject (current.get());
     routeLiveInput();
 
     listeners.call ([] (Listener& l) { l.sessionProjectChanged(); });
@@ -257,6 +358,13 @@ void Session::save (std::function<void (bool)> done)
     {
         addToRecent (current->getFile());
         autosave.setProject (current.get()); // nothing unsaved now: drops the old autosave
+        versions.snapshot ("Saved");
+
+        if (isComparing())
+        {
+            dropComparison();   // saving keeps what is showing
+            listeners.call ([] (Listener& l) { l.sessionProjectChanged(); });
+        }
     }
     else
     {
@@ -294,6 +402,8 @@ void Session::saveAs (std::function<void (bool)> done)
                               {
                                   addToRecent (current->getFile());
                                   autosave.setProject (current.get());
+                                  dropComparison();
+                                  versions.snapshot ("Saved");
                                   listeners.call ([] (Listener& l) { l.sessionProjectChanged(); }); // name changed
                               }
                               else

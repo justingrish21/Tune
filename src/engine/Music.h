@@ -1,10 +1,11 @@
 #pragma once
 
-#include <juce_core/juce_core.h>
+#include <juce_audio_basics/juce_audio_basics.h>
 
 #include <array>
 #include <cmath>
 #include <optional>
+#include <vector>
 
 /**
     Pure music/mixing math with no engine dependencies, so it can be unit tested directly.
@@ -273,6 +274,152 @@ inline std::optional<Key> parseKey (const juce::String& text)
         return std::nullopt;
 
     return k;
+}
+
+/// The pitch shift that moves a sound in one key into another, the short way round (-6..+5
+/// semitones). Major and minor compare through the relative major, so Am needs no shift to C.
+inline int semitonesToKey (Key from, Key to)
+{
+    const auto relativeMajor = [] (Key k) { return k.minor ? (k.tonic + 3) % 12 : k.tonic; };
+    const auto d = ((relativeMajor (to) - relativeMajor (from)) % 12 + 12) % 12;
+    return d > 5 ? d - 12 : d;
+}
+
+/// The pitch shift that puts a one-shot's note (its "key" is the note it plays) on a key's
+/// tonic, the short way round (-6..+5): an F bass in A minor goes up 4.
+inline int semitonesToTonic (Key from, Key to)
+{
+    const auto d = ((to.tonic - from.tonic) % 12 + 12) % 12;
+    return d > 5 ? d - 12 : d;
+}
+
+//==============================================================================
+// Scales: major, and natural minor for minor keys.
+
+inline const std::array<int, 7>& scaleIntervals (bool minor)
+{
+    static constexpr std::array<int, 7> majorScale { 0, 2, 4, 5, 7, 9, 11 };
+    static constexpr std::array<int, 7> minorScale { 0, 2, 3, 5, 7, 8, 10 };
+    return minor ? minorScale : majorScale;
+}
+
+/// Where a pitch falls in a key's scale: its degree (0-6), or -1 for a note outside it.
+inline int scaleDegree (Key k, int pitch)
+{
+    const auto pc = ((pitch - k.tonic) % 12 + 12) % 12;
+    const auto& s = scaleIntervals (k.minor);
+
+    for (int i = 0; i < 7; ++i)
+        if (s[(size_t) i] == pc)
+            return i;
+
+    return -1;
+}
+
+inline bool isInScale (Key k, int pitch)   { return scaleDegree (k, pitch) >= 0; }
+
+/// The nearest note of the scale (a note a semitone between two goes down), kept in 0..127.
+inline int snapToScale (Key k, int pitch)
+{
+    pitch = juce::jlimit (0, 127, pitch);
+
+    for (int d : { 0, -1, 1, -2, 2 })
+        if (const auto p = pitch + d; p >= 0 && p <= 127 && isInScale (k, p))
+            return p;
+
+    return pitch;
+}
+
+/// Moves a pitch a number of scale steps (a note outside the scale snaps first).
+inline int scaleStep (Key k, int pitch, int steps)
+{
+    auto p = snapToScale (k, pitch);
+
+    for (int i = 0; i < std::abs (steps); ++i)
+    {
+        const auto dir = steps > 0 ? 1 : -1;
+        auto next = p + dir;
+
+        while (next >= 0 && next <= 127 && ! isInScale (k, next))
+            next += dir;
+
+        if (next < 0 || next > 127)
+            break;
+
+        p = next;
+    }
+
+    return p;
+}
+
+//==============================================================================
+// Chords for the piano roll's chord stamp.
+
+enum class Chord { inKeyTriad, inKeySeventh, major, minor, seventh, major7, minor7, sus2, sus4, diminished, augmented, power };
+
+inline juce::String chordName (Chord c)
+{
+    switch (c)
+    {
+        case Chord::inKeyTriad:     return "Triad in key";
+        case Chord::inKeySeventh:   return "7th in key";
+        case Chord::major:          return "Major";
+        case Chord::minor:          return "Minor";
+        case Chord::seventh:        return "7";
+        case Chord::major7:         return "Maj7";
+        case Chord::minor7:         return "m7";
+        case Chord::sus2:           return "Sus2";
+        case Chord::sus4:           return "Sus4";
+        case Chord::diminished:     return "Dim";
+        case Chord::augmented:      return "Aug";
+        case Chord::power:          return "Power";
+    }
+
+    return {};
+}
+
+/// The notes of a chord on a root, lowest first, those in 0..127. The in-key chords stack
+/// thirds of the key's scale on the root (snapped into the scale first), so they need a key:
+/// without one they are a major triad and a major 7th.
+inline std::vector<int> chordNotes (Chord c, int root, std::optional<Key> key)
+{
+    std::vector<int> intervals;
+
+    if ((c == Chord::inKeyTriad || c == Chord::inKeySeventh) && key.has_value())
+    {
+        root = snapToScale (*key, root);
+        std::vector<int> notes;
+
+        for (int i = 0; i < (c == Chord::inKeySeventh ? 4 : 3); ++i)
+            if (const auto p = scaleStep (*key, root, 2 * i); i == 0 || p != notes.back())
+                notes.push_back (p);
+
+        return notes;
+    }
+
+    switch (c)
+    {
+        case Chord::inKeyTriad:
+        case Chord::major:          intervals = { 0, 4, 7 }; break;
+        case Chord::minor:          intervals = { 0, 3, 7 }; break;
+        case Chord::seventh:        intervals = { 0, 4, 7, 10 }; break;
+        case Chord::inKeySeventh:
+        case Chord::major7:         intervals = { 0, 4, 7, 11 }; break;
+        case Chord::minor7:         intervals = { 0, 3, 7, 10 }; break;
+        case Chord::sus2:           intervals = { 0, 2, 7 }; break;
+        case Chord::sus4:           intervals = { 0, 5, 7 }; break;
+        case Chord::diminished:     intervals = { 0, 3, 6 }; break;
+        case Chord::augmented:      intervals = { 0, 4, 8 }; break;
+        case Chord::power:          intervals = { 0, 7, 12 }; break;
+    }
+
+    std::vector<int> notes;
+
+    for (auto i : intervals)
+        if (root + i >= 0 && root + i <= 127)
+            notes.push_back (root + i);
+
+    return notes;
 }
 
 /// The key a pitch-class profile (how long each of C..B sounds) fits best: Krumhansl and

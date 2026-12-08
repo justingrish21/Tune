@@ -16,6 +16,8 @@
 #include "ui/design/Theme.h"
 #include "ui/design/PanelChrome.h"
 #include "ui/controls/ParameterMenu.h"
+#include "ui/shell/CommandPalette.h"
+#include "engine/AutoFreeze.h"
 
 namespace tune
 {
@@ -63,6 +65,7 @@ public:
     void addEffect (const juce::PluginDescription&) override;
     void addSamplerChannel (const juce::File&) override;
     void setChannelSample (te::EditItemID, const juce::File&) override;
+    void fitSampleToKey (te::AudioTrack&, const juce::File&);
     void showAddInstrumentMenu (juce::Component* target) override;
     void showAddEffectMenu (juce::Component* target) override;
     void showPluginManager() override;
@@ -70,6 +73,7 @@ public:
     void showPianoRoll() override;
     void showChannelRack() override;
     void flash (const juce::String&) override;
+    bool isAutoFrozen (const te::AudioTrack&) const override;
     void runCommand (int commandID) override    { commandManager.invokeDirectly (commandID, true); }
 
     // ParameterActions (right-click on a knob or fader)
@@ -95,7 +99,8 @@ private:
     juce::MenuBarComponent menuBar { this };
    #endif
 
-    std::unique_ptr<ui::PanelWindow> audioSettingsWindow, pluginManagerWindow, exportWindow, aboutWindow;
+    std::unique_ptr<ui::PanelWindow> audioSettingsWindow, pluginManagerWindow, exportWindow, aboutWindow, versionsWindow;
+    void showVersions();
 
     /// The editor the Edit menu works on: the one used last (playlist or piano roll).
     ui::EditorCommands* lastEditor = nullptr;
@@ -123,9 +128,20 @@ private:
     juce::Component* fullScreenPane = nullptr;   // the pane filling the main window, if any
     struct { bool browser = false, inspector = false, windowFullScreen = false; } stateBeforeFullScreen;
     void showExport();
+    void showCommandPalette();
+    void showKeyMenu();
+    void closeCommandPalette();
+    std::unique_ptr<ui::CommandPalette> palette;
+
+    // Auto-freeze, one per project; the watcher tells it when the user is busy.
+    std::unique_ptr<AutoFreeze> autoFreeze;
+    struct ActivityWatcher;
+    std::unique_ptr<ActivityWatcher> activityWatcher;
+    void createAutoFreeze();
     void updateWindowTitle();
     juce::String describeStateForCrashReport() const;
 
+    void sessionProjectAboutToChange() override;
     void sessionProjectChanged() override;
     void globalFocusChanged (juce::Component*) override;
     void timerCallback() override;

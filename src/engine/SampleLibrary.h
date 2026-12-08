@@ -43,6 +43,8 @@ public:
     /// Files whose path inside their folder contains every word of the query, best
     /// matches (name starts with the query) first.
     juce::Array<juce::File> search (const juce::String& query, int maxResults = 500) const;
+    /// Every file in the index (an empty query lists them all, in index order).
+    juce::Array<juce::File> getIndexedFiles() const;
 
     /// The most files the index holds.
     static constexpr int maxIndexedFiles = 200000;

@@ -106,7 +106,7 @@ class SampleBrowser::FileItem  : public juce::TreeViewItem
 {
 public:
     FileItem (SampleBrowser& o, juce::File f, juce::String d = {})
-        : owner (o), file (std::move (f)), detail (std::move (d)), key (music::keyFromFileName (file.getFileNameWithoutExtension())) {}
+        : owner (o), file (std::move (f)), detail (std::move (d)) {}
 
     const juce::File& getFile() const               { return file; }
 
@@ -120,11 +120,12 @@ public:
     {
         const auto& c = colours();
         const bool playing = owner.isPreviewing (file);
+        const auto shownDetail = owner.detailFor (file, detail);
         const auto detailText = owner.getLibrary().isFavourite (file)
-                                  ? (juce::String::fromUTF8 ("\xe2\x98\x85 ") + detail).trim() : detail;
+                                  ? (juce::String::fromUTF8 ("\xe2\x98\x85 ") + shownDetail).trim() : shownDetail;
 
         paintRow (g, *this, w, h, playing ? "volume-2" : "audio-waveform", playing ? c.accent : c.textSecondary,
-                  file.getFileNameWithoutExtension(), detailText, false, key);
+                  file.getFileNameWithoutExtension(), detailText, false, owner.keyChipFor (file));
     }
 
     void itemSelectionChanged (bool isNowSelected) override
@@ -159,7 +160,6 @@ private:
     SampleBrowser& owner;
     juce::File file;
     juce::String detail;
-    juce::String key;   // stated in the file name ("Loop_120_Am")
     juce::uint32 selectedAt = 0;
 };
 
@@ -320,9 +320,62 @@ private:
 
 //==============================================================================
 SampleBrowser::SampleBrowser (Session& s, AppActions& a)
-    : session (s), actions (a), library (s.engine().getSampleLibrary())
+    : session (s), actions (a), library (s.engine().getSampleLibrary()), analyser (s.engine().getSampleAnalyser())
 {
     setOpaque (true);
+    auto& settings = session.engine().getSettings();
+
+    // Filters: by what the analysis found (tag, key, tempo). Remembered.
+    tagBox.addItem ("Sound", 1);
+    for (int i = 0; i < analysis::allTags.size(); ++i)
+        tagBox.addItem (analysis::allTags[i].substring (0, 1).toUpperCase() + analysis::allTags[i].substring (1), i + 2);
+
+    keyBox.addItem ("Key", 1);
+    for (int tonic = 0; tonic < 12; ++tonic)
+        for (bool minor : { false, true })
+            keyBox.addItem (music::keyName ({ tonic, minor }), 2 + tonic * 2 + (minor ? 1 : 0));
+
+    tempoBox.addItem ("BPM", 1);
+    tempoBox.addItem ("Project", 2);
+    tempoBox.addItem ("< 90", 3);
+    tempoBox.addItem ("90-109", 4);
+    tempoBox.addItem ("110-129", 5);
+    tempoBox.addItem ("130-149", 6);
+    tempoBox.addItem ("150+", 7);
+
+    const auto savedTag = analysis::allTags.indexOf (settings.getValue ("tune.samples.filterTag"));
+    tagBox.setSelectedId (savedTag >= 0 ? savedTag + 2 : 1, juce::dontSendNotification);
+    const auto savedKey = music::parseKey (settings.getValue ("tune.samples.filterKey"));
+    keyBox.setSelectedId (savedKey ? 2 + savedKey->tonic * 2 + (savedKey->minor ? 1 : 0) : 1, juce::dontSendNotification);
+    tempoBox.setSelectedId (juce::jlimit (1, 7, settings.getIntValue ("tune.samples.filterTempo", 1)), juce::dontSendNotification);
+
+    tagBox.setTooltip ("Show one kind of sound (worked out from the name and the sound)");
+    keyBox.setTooltip ("Show samples in this key, or its relative major or minor");
+    tempoBox.setTooltip ("Show loops at these tempos");
+
+    for (auto* box : { &tagBox, &keyBox, &tempoBox })
+    {
+        box->getProperties().set ("compact", true);
+        box->onChange = [this] { filtersChanged(); };
+        addAndMakeVisible (*box);
+    }
+
+    syncButton.setClickingTogglesState (true);
+    syncButton.setToggleState (settings.getBoolValue ("tune.samples.syncPreview", false), juce::dontSendNotification);
+    syncButton.onClick = [this]
+    {
+        session.engine().getSettings().setValue ("tune.samples.syncPreview", syncButton.getToggleState());
+        actions.flash (syncButton.getToggleState() ? "Previews play in the project's tempo and key."
+                                                   : "Previews play as recorded.");
+
+        if (auto& p = session.engine().getSamplePreview(); p.isPlaying())
+            preview (p.getFile());
+    };
+    addAndMakeVisible (syncButton);
+
+    similarButton.onClick = [this] { similarTo = juce::File(); rebuild(); };
+    addChildComponent (similarButton);
+    analyser.addListener (this);
 
     search.onChange = [this] { rebuild(); };
     search.onEscape = [this] { if (onFinishedSearching) onFinishedSearching(); };
@@ -372,6 +425,7 @@ SampleBrowser::SampleBrowser (Session& s, AppActions& a)
 
 SampleBrowser::~SampleBrowser()
 {
+    analyser.removeListener (this);
     library.removeListener (this);
     auto& preview = session.engine().getSamplePreview();
     preview.onStateChanged = nullptr;
@@ -426,10 +480,94 @@ static juce::TreeViewItem* findFileItem (juce::TreeViewItem& parent, const juce:
     return nullptr;
 }
 
+bool SampleBrowser::isFiltering() const
+{
+    return tagBox.getSelectedId() > 1 || keyBox.getSelectedId() > 1 || tempoBox.getSelectedId() > 1
+            || similarTo != juce::File();
+}
+
+bool SampleBrowser::passesFilters (const SampleInfo& info) const
+{
+    if (const auto tag = tagBox.getSelectedId(); tag > 1 && ! info.tags.contains (analysis::allTags[tag - 2]))
+        return false;
+
+    if (const auto id = keyBox.getSelectedId(); id > 1)
+    {
+        // The key or its relative: an Am sample fits a C filter.
+        const music::Key wanted { (id - 2) / 2, (id - 2) % 2 == 1 };
+        const auto key = music::parseKey (info.key);
+
+        if (! key || music::semitonesToKey (*key, wanted) != 0)
+            return false;
+    }
+
+    if (const auto id = tempoBox.getSelectedId(); id > 1)
+    {
+        const auto bpm = info.bpm;
+
+        if (bpm <= 0.0)
+            return false;
+
+        if (id == 2)
+        {
+            const auto project = session.project().getBpm();
+            return std::abs (bpm / project - 1.0) <= 0.04;
+        }
+
+        static const double lows[] = { 0.0, 90.0, 110.0, 130.0, 150.0 };
+        static const double highs[] = { 90.0, 110.0, 130.0, 150.0, 1000.0 };
+        return bpm >= lows[id - 3] && bpm < highs[id - 3];
+    }
+
+    return true;
+}
+
+void SampleBrowser::filtersChanged()
+{
+    auto& settings = session.engine().getSettings();
+    const auto tag = tagBox.getSelectedId();
+    settings.setValue ("tune.samples.filterTag", tag > 1 ? analysis::allTags[tag - 2] : juce::String());
+    settings.setValue ("tune.samples.filterKey", keyBox.getSelectedId() > 1 ? keyBox.getText() : juce::String());
+    settings.setValue ("tune.samples.filterTempo", tempoBox.getSelectedId());
+    rebuild();
+}
+
+void SampleBrowser::findSimilar (const juce::File& f)
+{
+    if (! analyser.getOrAnalyse (f))
+    {
+        actions.flash ("Couldn't read " + f.getFileName() + ".");
+        return;
+    }
+
+    similarTo = f;
+    rebuild();
+}
+
+juce::String SampleBrowser::keyChipFor (const juce::File& f) const
+{
+    if (const auto info = analyser.get (f); info && info->key.isNotEmpty())
+        return info->key;
+
+    return music::keyFromFileName (f.getFileNameWithoutExtension());
+}
+
+juce::String SampleBrowser::detailFor (const juce::File& f, const juce::String& fallback) const
+{
+    if (const auto info = analyser.get (f); info && info->bpm > 0.0)
+        return music::formatBpm (info->bpm);
+
+    return fallback;
+}
+
 void SampleBrowser::rebuild()
 {
+    lastRebuild = juce::Time::getMillisecondCounter();
+    analysisDirty = false;
+
     const auto query = search.getText().trim();
-    const bool searching = query.isNotEmpty();
+    const bool filtering = isFiltering();
+    const bool searching = query.isNotEmpty() || filtering;
     const auto selected = selectedFile();
 
     // Keep the folder tree's open folders while a search replaces it.
@@ -442,7 +580,48 @@ void SampleBrowser::rebuild()
 
     if (searching)
     {
-        for (auto& f : library.search (query))
+        juce::Array<juce::File> files;
+
+        if (! filtering)
+        {
+            files = library.search (query);
+        }
+        else
+        {
+            // Filters need the analysis: files not analysed yet are left out until they are.
+            const auto candidates = query.isNotEmpty() ? library.search (query, SampleLibrary::maxIndexedFiles)
+                                                       : library.getIndexedFiles();
+            const auto reference = similarTo != juce::File() ? analyser.get (similarTo) : std::optional<SampleInfo>();
+            std::vector<std::pair<float, juce::File>> ranked;
+
+            for (auto& f : candidates)
+            {
+                if (f == similarTo)
+                    continue;
+
+                const auto info = analyser.get (f);
+
+                if (! info || ! passesFilters (*info))
+                    continue;
+
+                ranked.push_back ({ reference ? analysis::distance (*reference, *info) : 0.0f, f });
+
+                if (! reference && ranked.size() >= 500)
+                    break;
+            }
+
+            // Find Similar: the closest first, the 40 closest.
+            if (reference)
+            {
+                std::stable_sort (ranked.begin(), ranked.end(), [] (auto& a, auto& b) { return a.first < b.first; });
+                ranked.resize (juce::jmin (ranked.size(), (size_t) 40));
+            }
+
+            for (auto& r : ranked)
+                files.add (r.second);
+        }
+
+        for (auto& f : files)
         {
             juce::String where;
             for (auto& folder : library.getFolders())
@@ -480,9 +659,15 @@ void SampleBrowser::rebuild()
     if (library.getFolders().isEmpty())
         emptyMessage = "Add a folder of samples to browse it here.\nDrag a sample to the channel rack to use it.";
     else if (searching && root->getNumSubItems() == 0)
-        emptyMessage = library.isIndexing() ? "Looking through your folders..." : "No samples match \"" + query + "\".";
+        emptyMessage = library.isIndexing() ? "Looking through your folders..."
+                     : (filtering && analyser.getNumPending() > 0) ? "Listening to your samples (" + juce::String (analyser.getNumPending()) + " to go)..."
+                     : query.isNotEmpty() ? "No samples match \"" + query + "\"."
+                     : "No samples match these filters.";
     else
         emptyMessage.clear();
+
+    similarButton.setLabel (similarTo != juce::File() ? "Like " + similarTo.getFileNameWithoutExtension() : juce::String());
+    similarButton.setVisible (similarTo != juce::File());
 
     emptyAddButton.setVisible (library.getFolders().isEmpty());
     refreshButton.setVisible (! library.getFolders().isEmpty());
@@ -501,7 +686,25 @@ juce::File SampleBrowser::selectedFile() const
 //==============================================================================
 void SampleBrowser::preview (const juce::File& f)
 {
-    session.engine().getSamplePreview().play (f, &session.project().getEdit());
+    SamplePreview::Sync sync;
+
+    // In sync: a loop plays at the project tempo, a tonal sound in the project key.
+    if (syncButton.getToggleState())
+    {
+        if (const auto info = analyser.get (f))
+        {
+            if (info->tags.contains ("loop"))
+                sync.sourceBpm = info->bpm;
+
+            const auto from = music::parseKey (info->key);
+            const auto to = music::parseKey (session.project().getKey());
+
+            if (from && to)
+                sync.semitones = music::semitonesToKey (*from, *to);
+        }
+    }
+
+    session.engine().getSamplePreview().play (f, &session.project().getEdit(), sync);
 }
 
 void SampleBrowser::togglePreview (const juce::File& f)
@@ -538,6 +741,7 @@ void SampleBrowser::showFileMenu (const juce::File& f)
     m.addItem ("Add as New Channel", [this, f] { addChannel (f); });
     m.addItem ("Use for " + (selectedChannel != nullptr ? "\"" + selectedChannel->getName() + "\"" : juce::String ("Selected Channel")),
                selectedChannel != nullptr, false, [this, f] { replaceSelectedChannelSound (f); });
+    m.addItem ("Find Similar Sounds", [this, f] { findSimilar (f); });
     m.addSeparator();
     m.addItem (fav ? "Remove from Favourites" : "Add to Favourites", [this, f, fav] { library.setFavourite (f, ! fav); });
     m.addItem (revealLabel(), [f] { f.revealToUser(); });
@@ -575,6 +779,22 @@ void SampleBrowser::timerCallback()
         session.engine().getSamplePreview().stop();
 
     projectWasPlaying = playing;
+
+    // New analysis results: a filtered list may grow (at most once a second); otherwise
+    // only the rows' key chips and tempos change.
+    if (analysisDirty)
+    {
+        if (! isFiltering())
+        {
+            analysisDirty = false;
+            tree->repaint();
+            repaint (previewBar);
+        }
+        else if (juce::Time::getMillisecondCounter() - lastRebuild > 1000)
+        {
+            rebuild();
+        }
+    }
 
     // Move the preview bar a pixel at a time.
     if (auto& p = session.engine().getSamplePreview(); p.isPlaying() && ! previewBar.isEmpty())
@@ -641,9 +861,14 @@ static juce::String formatSeconds (double s)
     return juce::String (whole / 60) + ":" + juce::String (whole % 60).paddedLeft ('0', 2);
 }
 
+juce::Rectangle<int> SampleBrowser::barText() const
+{
+    return previewBar.reduced (metrics::s + 2, 0).withTrimmedLeft (28 + metrics::s).withTrimmedRight (28 + metrics::s);
+}
+
 juce::Rectangle<int> SampleBrowser::progressArea() const
 {
-    auto inner = previewBar.reduced (metrics::s + 2, 0).withTrimmedLeft (28 + metrics::s);
+    auto inner = barText();
     return inner.removeFromBottom (inner.getHeight() / 2).removeFromTop (4).translated (0, 2);
 }
 
@@ -654,14 +879,17 @@ void SampleBrowser::paintPreviewBar (juce::Graphics& g)
 
     auto& p = session.engine().getSamplePreview();
     const bool playing = p.isPlaying();
-    auto text = previewBar.reduced (metrics::s + 2, 0).withTrimmedLeft (28 + metrics::s);
+    auto text = barText();
     auto top = text.removeFromTop (text.getHeight() / 2).withTrimmedTop (4);
 
     if (barFile == juce::File())
     {
         g.setColour (c.textSecondary);
         g.setFont (fonts::regular (fonts::caption));
-        g.drawText ("Click a sample to hear it", previewBar.reduced (metrics::s + 2, 0).withTrimmedLeft (28 + metrics::s),
+        const auto pending = analyser.getNumPending();
+        g.drawText (pending > 0 ? "Click a sample to hear it. Listening to " + juce::String (pending) + " more..."
+                                : juce::String ("Click a sample to hear it"),
+                    barText(),
                     juce::Justification::centredLeft, true);
         return;
     }
@@ -708,11 +936,32 @@ void SampleBrowser::resized()
     search.setBounds (r.removeFromTop (30));
     r.removeFromTop (metrics::s);
 
+    // Filters: tag, key, tempo.
+    auto filters = r.removeFromTop (metrics::controlHeight);
+    const auto boxWidth = (filters.getWidth() - 2 * metrics::xs) / 3;
+
+    for (auto* box : { &tagBox, &keyBox, &tempoBox })
+    {
+        box->setBounds (filters.removeFromLeft (boxWidth));
+        filters.removeFromLeft (metrics::xs);
+    }
+
+    r.removeFromTop (metrics::s);
+
+    if (similarButton.isVisible())
+    {
+        auto row = r.removeFromTop (metrics::controlHeight);
+        similarButton.setBounds (row.withWidth (juce::jmin (row.getWidth(), similarButton.getIdealWidth (row.getHeight()))));
+        r.removeFromTop (metrics::s);
+    }
+
     const bool showBar = ! library.getFolders().isEmpty();
     previewBar = showBar ? r.removeFromBottom (44 + metrics::m).withTrimmedBottom (metrics::m).withTrimmedTop (metrics::s)
                          : juce::Rectangle<int>();
     previewButton.setVisible (showBar);
     previewButton.setBounds (previewBar.reduced (metrics::s, 0).removeFromLeft (28).withSizeKeepingCentre (28, 28));
+    syncButton.setVisible (showBar);
+    syncButton.setBounds (previewBar.reduced (metrics::s, 0).removeFromRight (28).withSizeKeepingCentre (28, 28));
 
     tree->setBounds (r.withTrimmedLeft (-metrics::xs).withRight (getWidth()));
 

@@ -6,6 +6,7 @@
 #include "StereoDelayPlugin.h"
 #include "SamplePreview.h"
 #include "SampleLibrary.h"
+#include "SampleAnalysis.h"
 
 namespace tune
 {
@@ -120,6 +121,9 @@ TuneEngine::TuneEngine (Options options)
     behaviour->catalog = pluginCatalog.get();
     samplePreview = std::make_unique<SamplePreview> (*engine);
     sampleLibrary = std::make_unique<SampleLibrary> (getSettings());
+    sampleAnalyser = std::make_unique<SampleAnalyser> (settingsFolder.getChildFile ("Cache").getChildFile ("SampleAnalysis.xml"));
+    sampleLibrary->addListener (this);
+    sampleIndexChanged();
 
     if (options.initialiseDevices)
     {
@@ -178,6 +182,8 @@ TuneEngine::~TuneEngine()
         engine->getDeviceManager().removeChangeListener (this);
     }
 
+    sampleLibrary->removeListener (this);
+    sampleAnalyser.reset();
     sampleLibrary.reset();
     samplePreview.reset();
     behaviour->catalog = nullptr;
@@ -259,6 +265,12 @@ te::MidiInputDevice* TuneEngine::getAllHardwareMidiDevice() const
 float TuneEngine::getCpuUsage() const
 {
     return engine->getDeviceManager().getCpuUsage();
+}
+
+void TuneEngine::sampleIndexChanged()
+{
+    // The analyser works through what the library found, skipping what its cache knows.
+    sampleAnalyser->setFiles (sampleLibrary->getIndexedFiles());
 }
 
 } // namespace tune

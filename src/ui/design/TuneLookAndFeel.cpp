@@ -278,18 +278,27 @@ void TuneLookAndFeel::drawComboBox (juce::Graphics& g, int w, int h, bool, int, 
     g.setColour (box.hasKeyboardFocus (true) ? c.accent : c.border);
     g.drawRoundedRectangle (r, radius, 1.0f);
 
-    icons::draw (g, "chevron-down", r.removeFromRight ((float) h).reduced ((float) h * 0.3f),
+    // A compact box (several side by side in a narrow panel) gives its text more of the room.
+    const bool compact = box.getProperties()["compact"];
+    const auto arrow = compact ? (float) h * 0.75f : (float) h;
+    icons::draw (g, "chevron-down", r.removeFromRight (arrow).withTrimmedRight (compact ? 4.0f : 0.0f)
+                                      .withSizeKeepingCentre ((float) h * 0.4f, (float) h * 0.4f),
                  c.textSecondary.withMultipliedAlpha (box.isEnabled() ? 1.0f : 0.45f));
 }
 
-juce::Font TuneLookAndFeel::getComboBoxFont (juce::ComboBox&)
+juce::Font TuneLookAndFeel::getComboBoxFont (juce::ComboBox& box)
 {
-    return fonts::regular (fonts::body);
+    return fonts::regular (box.getProperties()["compact"] ? fonts::caption : fonts::body);
 }
 
 void TuneLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
 {
-    label.setBounds (metrics::m, 1, box.getWidth() - box.getHeight() - metrics::m, box.getHeight() - 2);
+    const bool compact = box.getProperties()["compact"];
+    const auto left = compact ? metrics::s + 2 : metrics::m;
+    const auto arrow = compact ? box.getHeight() * 3 / 4 : box.getHeight();
+    label.setBounds (left, 1, box.getWidth() - arrow - left, box.getHeight() - 2);
+    if (compact)
+        label.setBorderSize ({ 1, 2, 1, 2 });
     label.setFont (getComboBoxFont (box));
 }
 

@@ -54,6 +54,7 @@ target_sources(Tune PRIVATE
     ui/controls/ParameterMenu.h  ui/controls/ParameterMenu.cpp
 
     ui/shell/TransportBar.h         ui/shell/TransportBar.cpp
+    ui/shell/CommandPalette.h       ui/shell/CommandPalette.cpp
     ui/shell/StatusBar.h            ui/shell/StatusBar.cpp
     ui/shell/ChannelList.h          ui/shell/ChannelList.cpp
     ui/shell/PatternSelector.h      ui/shell/PatternSelector.cpp
@@ -74,7 +75,8 @@ target_sources(Tune PRIVATE
     ui/panels/AboutPanel.h          ui/panels/AboutPanel.cpp
     ui/panels/SamplerEditor.h       ui/panels/SamplerEditor.cpp
     ui/panels/EffectEditor.h        ui/panels/EffectEditor.cpp
-    ui/panels/ExportPanel.h         ui/panels/ExportPanel.cpp)
+    ui/panels/ExportPanel.h         ui/panels/ExportPanel.cpp
+    ui/panels/VersionsPanel.h       ui/panels/VersionsPanel.cpp)
 
 # Catching keys before plugin editors get them is platform code.
 if(APPLE)

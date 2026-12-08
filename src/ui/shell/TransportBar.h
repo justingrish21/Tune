@@ -12,7 +12,7 @@ namespace tune::ui
 /**
     The bar across the top (Daylight): the project name and save state; round play, stop and
     record; one recessed readout (position, tempo, time signature); the pattern/song switch;
-    the pattern picker and length; loop and metronome; undo/redo, CPU load, master level and
+    the pattern picker and length; loop and metronome; the project key (in the readout); undo/redo, CPU load, master level and
     the panel and appearance toggles.
     Buttons invoke application commands, so each does exactly what its shortcut does.
 */
@@ -22,6 +22,24 @@ class TransportBar  : public juce::Component,
                       private juce::Timer
 {
 public:
+    /// The project key in the readout ("Am", or a dash), with a lock while key lock is on.
+    /// A click runs the Project Key command.
+    class KeyField  : public juce::Component,
+                      public juce::SettableTooltipClient
+    {
+    public:
+        KeyField();
+        std::function<void()> onClick;
+        void set (const juce::String& key, bool locked);
+        void paint (juce::Graphics&) override;
+        void mouseUp (const juce::MouseEvent&) override;
+
+    private:
+        juce::String key;
+        bool locked = false;
+    };
+
+    KeyField& getKeyField()                     { return keyField; }
     TransportBar (Session&, juce::ApplicationCommandManager&);
     ~TransportBar() override;
 
@@ -54,6 +72,7 @@ private:
     IconButton settingsButton { "settings", "Audio & MIDI Settings" };
 
     ValueField bpmField, numeratorField, denominatorField, loopBarsField;
+    KeyField keyField;
     LevelMeter masterMeter;
     PatternSelector patternSelector;
 
@@ -63,8 +82,8 @@ private:
     juce::String positionText, timeText, projectName;
     bool edited = false;
     float cpu = 0.0f;
-    juce::Rectangle<int> projectArea, readoutArea, positionArea, cpuArea, bpmCaption, sigCaption, sigSlash;
-    juce::Rectangle<int> readoutDividers[2];
+    juce::Rectangle<int> projectArea, readoutArea, positionArea, cpuArea, bpmCaption, sigCaption, sigSlash, keyCaption;
+    juce::Rectangle<int> readoutDividers[3];
 
     void attach();
     void refreshFields();

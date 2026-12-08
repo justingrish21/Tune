@@ -90,6 +90,14 @@ public:
     /// notes all share one pitch is a drum and doesn't count), weighted by length. Empty when
     /// there's nothing to go on.
     juce::String detectKey() const;
+    /// Key lock (TUNE/scaleLock, undoable): with a key set, the piano roll keeps notes in its
+    /// scale and samples dropped on a sampler are pitched into the key.
+    bool isScaleLocked() const;
+    void setScaleLocked (bool);
+    /// Pitches a sampler channel into the project key (its Pitch knob, undoable): a loop or
+    /// chord the short way to the key (relative keys match), a one-shot onto the tonic. Returns
+    /// the shift, 0 when there is nothing to do (no key, no sampler, no sample key).
+    int fitSamplerToKey (te::AudioTrack&, const juce::String& sampleKey, bool oneShot);
     int getTimeSigNumerator() const;
     int getTimeSigDenominator() const;
     void setTimeSignature (int numerator, int denominator);

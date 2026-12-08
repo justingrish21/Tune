@@ -21,6 +21,9 @@ add_library(tune_core STATIC
     engine/ProjectAudio.cpp
     engine/ProjectAutomation.cpp
     engine/ExportPack.h         engine/ExportPack.cpp
+    engine/SampleAnalysis.h     engine/SampleAnalysis.cpp
+    engine/Versions.h           engine/Versions.cpp
+    engine/AutoFreeze.h         engine/AutoFreeze.cpp
     engine/Autosave.h           engine/Autosave.cpp
     engine/LiveInput.h          engine/LiveInput.cpp)
 
