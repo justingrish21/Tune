@@ -146,7 +146,7 @@ TEST_CASE ("Dropping a sample on a channel swaps its instrument for a sampler, u
     auto* track = p->addInstrumentChannel (test::builtIn<te::FourOscPlugin> (true), error);
     REQUIRE (track != nullptr);
     REQUIRE (p->addEffect (*track, test::builtIn<te::ReverbPlugin> (false), error) != nullptr);
-    test::pumpMessages (100); // Tracktion sorts the new track into place asynchronously, through the undo manager
+    test::settle (*p); // Tracktion sorts the new track into place asynchronously, through the undo manager
 
     p->beginUndoStep();
     REQUIRE (p->setChannelSample (*track, sine (temp.folder), error));

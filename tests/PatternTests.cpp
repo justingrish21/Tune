@@ -42,6 +42,21 @@ namespace
         void projectNotesChanged() override      { ++notes; }
         void projectStructureChanged() override  { ++structure; }
     };
+
+    /// Every change to a tree, for reporting what happened when a test fails.
+    struct TreeLog : juce::ValueTree::Listener
+    {
+        juce::StringArray events;
+        void valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifier& id) override
+            { events.add ("property " + t.getType().toString() + "." + id.toString()); }
+        void valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& child) override
+            { events.add ("added " + child.getType().toString() + " to " + parent.getType().toString()); }
+        void valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree& child, int) override
+            { events.add ("removed " + child.getType().toString() + " from " + parent.getType().toString()); }
+        void valueTreeChildOrderChanged (juce::ValueTree& parent, int from, int to) override
+            { events.add ("moved " + parent.getChild (to).getType().toString() + " in " + parent.getType().toString()
+                          + " " + juce::String (from) + " -> " + juce::String (to)); }
+    };
 }
 
 TEST_CASE ("A pattern has a sixteenth-note step grid as long as the pattern", "[pattern]")
@@ -123,8 +138,10 @@ TEST_CASE ("Steps turn notes on and off in the channel's pattern clip", "[patter
         // slow machine it can still be arriving and would count as a structure change.
         NotesListener listener;
         p->addListener (&listener);
-        test::pumpMessages (500);
+        test::settle (*p);
         listener.notes = listener.structure = 0;
+        TreeLog log;
+        p->getEdit().state.addListener (&log);
 
         p->beginUndoStep();
         p->setStep (track, 8, true);
@@ -132,6 +149,8 @@ TEST_CASE ("Steps turn notes on and off in the channel's pattern clip", "[patter
         for (int i = 0; i < 40 && listener.notes == 0; ++i)
             test::pumpMessages (25);
 
+        p->getEdit().state.removeListener (&log);
+        INFO ("tree changes: " << log.events.joinIntoString ("; "));
         CHECK (listener.notes >= 1);
         CHECK (listener.structure == 0);
         p->removeListener (&listener);

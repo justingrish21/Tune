@@ -35,6 +35,22 @@ inline void pumpMessages (int milliseconds = 50)
     juce::MessageManager::getInstance()->runDispatchLoopUntil (milliseconds);
 }
 
+/// Pumps messages until the project has stopped changing (no change for 300 ms; at most 10 s):
+/// Tracktion finishes some edits asynchronously (sorting a new track into place, through the
+/// undo manager), and on a slow machine a fixed pump can end before they land.
+inline void settle (Project& p)
+{
+    auto last = p.getChangeCounter();
+
+    for (int quiet = 0, total = 0; quiet < 12 && total < 400; ++total)
+    {
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (25);
+        const auto now = p.getChangeCounter();
+        quiet = now == last ? quiet + 1 : 0;
+        last = now;
+    }
+}
+
 /// The sample rate writeWav writes at.
 inline constexpr double wavRate = 44100.0;
 
