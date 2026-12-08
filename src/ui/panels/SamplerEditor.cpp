@@ -233,6 +233,26 @@ void SamplerEditor::paint (juce::Graphics& g)
         g.fillRect (juce::Rectangle<float> (wave.getX(), wave.getY(), startX - wave.getX(), wave.getHeight()));
         g.fillRect (juce::Rectangle<float> (endX, wave.getY(), wave.getRight() - endX, wave.getHeight()));
 
+        // Slices: a line at each, with the key that plays it.
+        const auto slices = sampler.getSlices();
+        const int root = juce::roundToInt (sampler.rootParam->getCurrentValue());
+        g.setFont (fonts::medium (fonts::caption));
+
+        for (int i = 0; i < slices.size(); ++i)
+        {
+            const auto x = markerX (slices[i]);
+            const auto next = i + 1 < slices.size() ? markerX (slices[i + 1]) : endX;
+            g.setColour (c.textPrimary.withAlpha (0.55f));
+
+            if (i > 0)
+                g.fillRect (juce::Rectangle<float> (x - 0.5f, wave.getY(), 1.0f, wave.getHeight()));
+
+            if (next - x > 22.0f)
+                g.drawText (juce::MidiMessage::getMidiNoteName (root + i, true, true, 5),
+                            juce::Rectangle<float> (x + 3.0f, wave.getBottom() - 16.0f, next - x - 4.0f, 14.0f),
+                            juce::Justification::centredLeft, false);
+        }
+
         for (auto [x, marker] : { std::pair { startX, Marker::start }, std::pair { endX, Marker::end } })
         {
             const bool active = hovering == marker || dragging == marker;

@@ -44,7 +44,8 @@ FL Studio-style workflow and a clean, Apple-like design.
   ruler, and loop recording that keeps every pass as a take. Import or drop audio files on
   the playlist. Audio clips show their waveform; trim either edge, drag fade handles, and
   change gain, pitch (keeping the length), reverse, or follow the project tempo. The slicer
-  cuts clips on the grid or at their hits.
+  cuts clips on the grid or at their hits, or chops a clip into a sampler channel with a
+  slice on each key from C5 up and a pattern that plays the loop at any tempo (Alt+Shift+S).
 - Detach the playlist, channel rack, piano roll or mixer into windows of their own (Shift+F5/F6/F7/F9).
 - Export WAV (Ctrl+R): the song or the current pattern, 44.1 to 96 kHz, 16/24/32-bit.
 - Play the selected channel from the computer keyboard (FL's layout) or any MIDI input.

@@ -1,4 +1,5 @@
 #include "TestHelpers.h"
+#include "engine/SamplerPlugin.h"
 #include <tracktion_engine/testing/tracktion_EnginePlayer.h>
 
 #include <catch2/catch_approx.hpp>
@@ -197,6 +198,82 @@ TEST_CASE ("Audio clip reverse, pitch and tempo-following settings stick and und
     p->getEdit().tempoSequence.getTempo (0)->setBpm (60.0);
     test::pumpMessages (200);
     CHECK (clip->getPosition().getLength().inSeconds() == Catch::Approx (4.0).margin (0.05));
+}
+
+TEST_CASE ("Slicing a clip to a sampler plays each slice from its own key, in time with the tempo", "[audio][render][undo]")
+{
+    test::TempFolder temp;
+    auto p = Project::createNew (test::engine());
+    // Two seconds with a burst every half second (every beat at 120 bpm), each louder than
+    // the last, so the render shows which slice played.
+    const std::vector<double> at { 0.0, 0.5, 1.0, 1.5 };
+    auto wav = test::writeWav (temp.folder.getChildFile ("Loop.wav"), 2.0, [&at] (int i)
+    {
+        const auto t = i / test::wavRate;
+        for (size_t h = 0; h < at.size(); ++h)
+            if (t >= at[h] && t < at[h] + 0.02)
+                return 0.2f * (float) (h + 1) * (float) std::sin (juce::MathConstants<double>::twoPi * 441.0 * t);
+        return 0.0f;
+    });
+
+    juce::String error;
+    auto* clip = p->addAudioClip (wav, 0, 0.0, error);
+    REQUIRE (clip != nullptr);
+    test::pumpMessages (100);
+
+    p->beginUndoStep();
+    auto* track = p->sliceAudioClipToSampler (*clip, { 1.0, 2.0, 3.0 }, error);
+    INFO (error);
+    REQUIRE (track != nullptr);
+    test::pumpMessages (100);
+
+    auto* sampler = dynamic_cast<SamplerPlugin*> (p->getInstrument (*track));
+    REQUIRE (sampler != nullptr);
+    CHECK (sampler->getSlices().size() == 4);
+    CHECK (sampler->getSlices()[2] == Catch::Approx (0.5f).margin (0.001f));
+
+    auto* pattern = p->getPatternClip (*track);
+    REQUIRE (pattern != nullptr);
+    auto& notes = pattern->getSequence().getNotes();
+    REQUIRE (notes.size() == 4);
+
+    for (int i = 0; i < 4; ++i)
+    {
+        CHECK (notes[i]->getNoteNumber() == 60 + i);
+        CHECK (notes[i]->getStartBeat().inBeats() == Catch::Approx ((double) i));
+        CHECK (notes[i]->getLengthBeats().inBeats() == Catch::Approx (1.0));
+    }
+
+    // One undo step; redo brings the slices back with the sampler.
+    p->undo();
+    test::pumpMessages (100);
+    CHECK (p->getChannels().isEmpty());
+    p->redo();
+    test::pumpMessages (100);
+    REQUIRE (p->getChannels().size() == 1);
+    track = p->getChannels().getFirst();
+    sampler = dynamic_cast<SamplerPlugin*> (p->getInstrument (*track));
+    REQUIRE (sampler != nullptr);
+    CHECK (sampler->getSlices().size() == 4);
+
+    // Only the pattern plays now, at half the tempo: a slice a second, each its own burst
+    // (slice 0 is silent after its burst instead of running on into the next one's).
+    p->beginUndoStep();
+    p->removeAudioClip (*p->getAudioClips().getFirst());
+    p->getEdit().tempoSequence.getTempo (0)->setBpm (60.0);
+    test::pumpMessages (200);
+
+    auto b = test::render (*p);
+    const auto first = test::peak (b, 0, samplesAt (0.05));
+    REQUIRE (first > 0.01f);
+    CHECK (test::peak (b, samplesAt (0.1), samplesAt (0.95)) < 0.001f);
+
+    for (int i = 1; i < 4; ++i)
+    {
+        INFO ("slice " << i);
+        const auto level = test::peak (b, samplesAt (i - 0.01), samplesAt (i + 0.05));
+        CHECK (level / first == Catch::Approx ((double) (i + 1)).margin (0.15));
+    }
 }
 
 TEST_CASE ("Hits in a reversed clip are found where they play", "[audio]")

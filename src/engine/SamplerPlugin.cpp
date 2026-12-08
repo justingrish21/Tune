@@ -12,7 +12,7 @@ namespace
         const juce::Identifier file ("file"), root ("root"), tune ("tune"), fine ("fine"), volume ("volume"),
                                attack ("attack"), decay ("decay"), sustain ("sustain"), release ("release"),
                                start ("start"), end ("end"), cutoff ("cutoff"), resonance ("resonance"),
-                               reverse ("reverse");
+                               reverse ("reverse"), slices ("slices");
     }
 
     constexpr float minimumDb = -60.0f;      // the bottom of the volume range is silence
@@ -135,6 +135,7 @@ SamplerPlugin::SamplerPlugin (te::PluginCreationInfo info)
     resonanceValue.referTo (state, ids::resonance, um, 0.0f);
     reverse.referTo (state, ids::reverse, um, false);
     fileValue.referTo (state, ids::file, um);
+    slicesValue.referTo (state, ids::slices, um);
 
     rootParam->attachToCurrentValue (rootValue);
     tuneParam->attachToCurrentValue (tuneValue);
@@ -150,6 +151,7 @@ SamplerPlugin::SamplerPlugin (te::PluginCreationInfo info)
     resonanceParam->attachToCurrentValue (resonanceValue);
 
     loadFromState();
+    applySlices();
 
     // Follows the file in the state (undo, redo, loading a project) and frees retired samples.
     startTimerHz (4);
@@ -202,6 +204,43 @@ juce::File SamplerPlugin::getSampleFile() const
     return fileValue.get().isNotEmpty() ? juce::File (fileValue.get()) : juce::File();
 }
 
+void SamplerPlugin::setSlices (const juce::Array<float>& startFractions)
+{
+    juce::StringArray parts;
+
+    for (int i = 0; i < juce::jmin (maxSlices, startFractions.size()); ++i)
+        parts.add (juce::String (juce::jlimit (0.0f, 1.0f, startFractions[i]), 6));
+
+    slicesValue = parts.joinIntoString (",");   // undoable
+    applySlices();
+}
+
+juce::Array<float> SamplerPlugin::getSlices() const
+{
+    juce::Array<float> result;
+
+    for (auto& s : juce::StringArray::fromTokens (slicesValue.get(), ",", {}))
+        if (s.trim().isNotEmpty() && result.size() < maxSlices)
+            result.add (juce::jlimit (0.0f, 1.0f, s.getFloatValue()));
+
+    std::sort (result.begin(), result.end());
+    return result;
+}
+
+void SamplerPlugin::applySlices()
+{
+    // The count goes to zero first and up last, so the audio thread never reads a start
+    // that isn't written yet (at worst it misses a slice for one block).
+    const auto slices = getSlices();
+    numSlices.store (0, std::memory_order_release);
+
+    for (int i = 0; i < slices.size(); ++i)
+        sliceStarts[(size_t) i].store (slices[i], std::memory_order_relaxed);
+
+    numSlices.store (slices.size(), std::memory_order_release);
+    appliedSlices = slicesValue.get();
+}
+
 void SamplerPlugin::publish (Sample::Ptr s)
 {
     if (sample != nullptr)
@@ -231,6 +270,9 @@ void SamplerPlugin::loadFromState()
 
 void SamplerPlugin::timerCallback()
 {
+    if (slicesValue.get() != appliedSlices)
+        applySlices();
+
     if (fileValue.get() != loadedPath)
         loadFromState();
 
@@ -244,12 +286,13 @@ void SamplerPlugin::restorePluginStateFromValueTree (const juce::ValueTree& v)
 {
     te::copyPropertiesToCachedValues (v, rootValue, tuneValue, fineValue, volumeValue, attackValue, decayValue,
                                       sustainValue, releaseValue, startValue, endValue, cutoffValue, resonanceValue,
-                                      reverse, fileValue);
+                                      reverse, fileValue, slicesValue);
 
     for (auto* p : getAutomatableParameters())
         p->updateFromAttachedValue();
 
     loadFromState();
+    applySlices();
 }
 
 std::unique_ptr<te::Plugin::EditorComponent> SamplerPlugin::createEditor()
@@ -289,6 +332,17 @@ void SamplerPlugin::startVoice (int note, float velocity, const Sample& s)
 {
     stopNote (note); // retriggering a held key restarts it, like FL's sampler
 
+    // Sliced: each key from the root up plays one slice; other keys play nothing.
+    int slice = -1;
+
+    if (const int slices = numSlices.load (std::memory_order_acquire); slices > 0)
+    {
+        slice = note - juce::roundToInt (rootParam->getCurrentValue());
+
+        if (slice < 0 || slice >= slices)
+            return;
+    }
+
     Voice* voice = nullptr;
 
     for (auto& v : voices)
@@ -302,6 +356,7 @@ void SamplerPlugin::startVoice (int note, float velocity, const Sample& s)
     voice->active = true;
     voice->key = note;
     voice->note = note;
+    voice->slice = slice;
     voice->sample = &s;
     voice->position = 0.0;
     voice->gain = velocity;
@@ -330,12 +385,9 @@ void SamplerPlugin::renderVoices (juce::AudioBuffer<float>& buffer, int start, i
     const int length = s->audio.getNumSamples();
     const auto startFraction = juce::jlimit (0.0f, 1.0f, startParam->getCurrentValue());
     const auto endFraction = juce::jlimit (0.0f, 1.0f, endParam->getCurrentValue());
-    const int regionStart = (int) (startFraction * (float) length);
-    const int regionEnd = (int) (endFraction * (float) length);
-    const int regionLength = regionEnd - regionStart;
-
-    if (regionLength <= 1)
-        return;
+    const int wholeStart = (int) (startFraction * (float) length);
+    const int wholeEnd = (int) (endFraction * (float) length);
+    const int slices = numSlices.load (std::memory_order_acquire);
 
     const bool backwards = reverse.get();
     const auto rootNote = rootParam->getCurrentValue();
@@ -353,8 +405,33 @@ void SamplerPlugin::renderVoices (juce::AudioBuffer<float>& buffer, int start, i
         if (! v.active)
             continue;
 
-        // Pitch follows the knobs live: semitones from the root key, plus tune and fine.
-        const auto semitones = (double) ((float) v.key - rootNote + offset);
+        // A slice plays from its start to the next one's (the last to the end marker).
+        int regionStart = wholeStart, regionEnd = wholeEnd;
+
+        if (v.slice >= 0)
+        {
+            if (v.slice >= slices)
+            {
+                v.active = false; // the slices changed under it
+                continue;
+            }
+
+            regionStart = (int) (sliceStarts[(size_t) v.slice].load (std::memory_order_relaxed) * (float) length);
+            regionEnd = v.slice + 1 < slices ? (int) (sliceStarts[(size_t) v.slice + 1].load (std::memory_order_relaxed) * (float) length)
+                                             : wholeEnd;
+        }
+
+        const int regionLength = regionEnd - regionStart;
+
+        if (regionLength <= 1)
+        {
+            v.active = false;
+            continue;
+        }
+
+        // Pitch follows the knobs live: semitones from the root key (a slice plays at its own
+        // pitch), plus tune and fine.
+        const auto semitones = (double) ((v.slice >= 0 ? 0.0f : (float) v.key - rootNote) + offset);
         const auto increment = rateRatio * std::pow (2.0, semitones / 12.0);
 
         for (int i = start; i < start + numSamples; ++i)

@@ -54,6 +54,7 @@ enum : int
     followTempo,
     sliceAudioOnGrid,
     sliceAudioAtHits,
+    sliceAudioToSampler,
     pitchAudioUp,
     pitchAudioDown,
     gainAudioUp,

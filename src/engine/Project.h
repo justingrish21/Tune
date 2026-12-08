@@ -373,6 +373,10 @@ public:
     /// The slicer: splits a clip at the given song beats (the pieces keep their audio where
     /// it was). Returns the pieces, left to right.
     juce::Array<te::WaveAudioClip*> sliceAudioClip (te::WaveAudioClip&, juce::Array<double> atBeats);
+    /// Chops a clip into a new sampler channel (FL's slicer): a slice at each of the given song
+    /// beats inside the clip, played by the keys from the sampler's root key (C5) up, and a
+    /// note per slice in the current pattern where it played. Null and an error if it fails.
+    te::AudioTrack* sliceAudioClipToSampler (te::WaveAudioClip&, juce::Array<double> atBeats, juce::String& error);
     /// Where a clip's audio has hits (onsets), in song beats, inside the clip.
     juce::Array<double> findTransients (te::WaveAudioClip&, float sensitivity = 0.5f) const;
     /// Where the beats (or steps of stepBeats) fall inside a clip, in song beats.

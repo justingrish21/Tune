@@ -1,5 +1,6 @@
 #include "Project.h"
 #include "ProjectIDs.h"
+#include "SamplerPlugin.h"
 
 namespace tune
 {
@@ -287,6 +288,75 @@ juce::Array<te::WaveAudioClip*> Project::sliceAudioClip (te::WaveAudioClip& clip
     playlistDirty = true;
     triggerAsyncUpdate();
     return pieces;
+}
+
+te::AudioTrack* Project::sliceAudioClipToSampler (te::WaveAudioClip& clip, juce::Array<double> atBeats, juce::String& error)
+{
+    const auto source = clip.getAudioFile().getFile();   // the reversed render for a reversed clip
+    const auto fileSeconds = te::AudioFile (edit->engine, source).getLength();
+
+    if (fileSeconds <= 0.0)
+    {
+        error = "The clip's audio isn't ready yet.";
+        return nullptr;
+    }
+
+    // The slice boundaries in song beats: the clip's start, the cuts inside it, its end.
+    const auto pos = clip.getPosition();
+    const auto startBeat = edit->tempoSequence.toBeats (pos.getStart()).inBeats();
+    const auto endBeat = edit->tempoSequence.toBeats (pos.getEnd()).inBeats();
+    juce::Array<double> bounds { startBeat };
+    atBeats.sort();
+
+    // A slice is at least a 64th note: a hit just after the clip's start (sound that starts a
+    // few milliseconds in) would otherwise leave a sliver of silence on the first key.
+    constexpr double minSliceBeats = 1.0 / 16.0;
+
+    for (auto b : atBeats)
+        if (b >= bounds.getLast() + minSliceBeats && b <= endBeat - minSliceBeats && bounds.size() < SamplerPlugin::maxSlices)
+            bounds.add (b);
+
+    bounds.add (endBeat);
+
+    // Where each boundary is in the file.
+    const auto speed = clip.getSpeedRatio();
+    auto fractionAt = [&] (double beat)
+    {
+        const auto t = beatsToTime (*edit, beat);
+        const auto sourceSeconds = (pos.getOffset().inSeconds() + (t - pos.getStart()).inSeconds()) * speed;
+        return (float) juce::jlimit (0.0, 1.0, sourceSeconds / fileSeconds);
+    };
+
+    auto* track = addSamplerChannel (source, error);
+
+    if (track == nullptr)
+        return nullptr;
+
+    renameChannel (*track, uniqueChannelName (clip.getName() + " Slices"));
+    auto* sampler = dynamic_cast<SamplerPlugin*> (getInstrument (*track));
+    jassert (sampler != nullptr);
+
+    juce::Array<float> starts;
+    for (int i = 0; i + 1 < bounds.size(); ++i)
+        starts.add (fractionAt (bounds[i]));
+
+    sampler->startParam->setParameter (starts.getFirst(), juce::sendNotification);
+    sampler->endParam->setParameter (fractionAt (endBeat), juce::sendNotification);
+    sampler->tuneParam->setParameter ((float) juce::roundToInt (clip.getPitchChange()), juce::sendNotification);
+    sampler->setSlices (starts);
+
+    // One note a slice, where it played: the pattern plays the loop back, and moving the
+    // notes rearranges it.
+    const int root = juce::roundToInt (sampler->rootParam->getCurrentValue());
+
+    editPatternNotes (*track, [&] (te::MidiList& notes, juce::UndoManager& um)
+    {
+        for (int i = 0; i + 1 < bounds.size(); ++i)
+            notes.addNote (root + i, te::BeatPosition::fromBeats (bounds[i] - startBeat),
+                           te::BeatDuration::fromBeats (bounds[i + 1] - bounds[i]), 100, 0, &um);
+    });
+
+    return track;
 }
 
 juce::Array<double> Project::getGridSlicePoints (te::WaveAudioClip& clip, double stepBeats) const

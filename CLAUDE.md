@@ -146,6 +146,11 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
   audio thread through an atomic pointer; the old one is freed 2 s later by a timer, never on
   the audio thread. The `file` property is the source of truth (undo, project load): a 4 Hz
   timer reloads when it differs from what is loaded. Samples are referred to by absolute path.
+  Slices (`setSlices`, the `slices` property: start fractions) make key root+i play slice i at
+  its own pitch; the audio thread reads them from a fixed array of atomics (`numSlices` drops
+  to 0 while they are rewritten). `Project::sliceAudioClipToSampler` (FL's chop) makes a
+  sampler channel from a playlist clip, a slice per hit (at least a 64th note long), and writes
+  a note per slice into the current pattern, so the loop follows the tempo by retriggering.
   `Project::setChannelSample` swaps a non-sampler instrument for a sampler at index 0 and
   keeps the effects.
 - Sample browser: `SampleLibrary` keeps the folders and favourites (settings) and indexes the
@@ -359,6 +364,7 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | Selected audio clips: gain up / down 1 dB | Alt+Shift+Page Up / Alt+Shift+Page Down |
 | Selected audio clips: next / previous take | Alt+Shift+Right / Alt+Shift+Left |
 | Selected audio clips: slice on the grid / at hits | Alt+Shift+G / Alt+Shift+H |
+| Selected audio clip: slice to a sampler channel (a slice a key) | Alt+Shift+S |
 | Playlist ruler: time selection / clear it | drag / double-click (Escape clears clips, then it) |
 | Quit | Cmd+Q on the Mac, Alt+F4 elsewhere (Ctrl+Q is Quantize) |
 | About Tune | F1 (app menu on the Mac, Options elsewhere) |

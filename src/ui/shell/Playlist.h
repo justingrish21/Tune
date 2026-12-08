@@ -62,6 +62,8 @@ public:
     void reverseSelectedAudio();
     void toggleFollowTempoOfSelectedAudio();
     void sliceSelectedAudio (bool atHits);   // at hits, or on the snap grid (a beat with no snap)
+    /// FL's chop: the first selected clip to a new sampler channel, a slice a key.
+    void sliceSelectedAudioToSampler();
     void transposeSelectedAudio (float semitones);
     void changeGainOfSelectedAudio (float db);
     void changeTakeOfSelectedAudio (int delta);

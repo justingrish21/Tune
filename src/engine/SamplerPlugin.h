@@ -53,6 +53,14 @@ public:
                                   startParam, endParam, cutoffParam, resonanceParam;
     juce::CachedValue<bool> reverse;
 
+    /** Slices (FL's chop): the starts of the slices, as fractions of the file, ascending.
+        With slices, the root key plays the first slice, the key above the second, and so
+        on, each at its own pitch (tune and fine still apply); a slice runs to the next one's
+        start, the last to the end marker. Undoable (part of the state). Empty: no slices. */
+    void setSlices (const juce::Array<float>& startFractions);
+    juce::Array<float> getSlices() const;
+    static constexpr int maxSlices = 64;
+
     /// Set by the app: builds the sampler's window.
     static std::function<std::unique_ptr<te::Plugin::EditorComponent> (SamplerPlugin&)> editorFactory;
 
@@ -80,7 +88,9 @@ private:
     juce::CachedValue<float> rootValue, tuneValue, fineValue, volumeValue,
                              attackValue, decayValue, sustainValue, releaseValue,
                              startValue, endValue, cutoffValue, resonanceValue;
-    juce::CachedValue<juce::String> fileValue;
+    juce::CachedValue<juce::String> fileValue, slicesValue;
+    juce::String appliedSlices;
+    void applySlices();   // the state's slices to the audio thread's copy
 
     // Message thread.
     Sample::Ptr sample;
@@ -93,12 +103,15 @@ private:
 
     // Audio thread.
     std::atomic<Sample*> playing { nullptr };
+    std::array<std::atomic<float>, maxSlices> sliceStarts {};
+    std::atomic<int> numSlices { 0 };
 
     struct Voice
     {
         bool active = false;
         int key = 60;      // the key that started it (sets the pitch)
         int note = -1;     // the key whose note-off releases it; -1 once releasing
+        int slice = -1;    // the slice it plays, or -1 for the whole region
         const Sample* sample = nullptr;
         double position = 0.0;
         float gain = 0.0f;

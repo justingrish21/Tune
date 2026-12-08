@@ -605,7 +605,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& ids)
                     commands::showInstrumentWindow, toggleMute, toggleSolo,
                     commands::addInsert, deleteInsert, routeToNewInsert, commands::freezeChannel, commands::bounceChannel,
                     toggleRecord, togglePunch, toggleInputMonitoring, addAudioTrack, importAudio,
-                    reverseAudio, followTempo, sliceAudioOnGrid, sliceAudioAtHits,
+                    reverseAudio, followTempo, sliceAudioOnGrid, sliceAudioAtHits, sliceAudioToSampler,
                     pitchAudioUp, pitchAudioDown, gainAudioUp, gainAudioDown, nextTake, previousTake,
                     newPattern, clonePattern, renamePattern, deletePattern, nextPattern, previousPattern,
                     selectAllNotes, cutNotes, copyNotes, pasteNotes, duplicateNotes, quantizeNotes, deleteNotes,
@@ -798,6 +798,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case followTempo:
         case sliceAudioOnGrid:
         case sliceAudioAtHits:
+        case sliceAudioToSampler:
         case pitchAudioUp:
         case pitchAudioDown:
         case gainAudioUp:
@@ -827,6 +828,10 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                 case sliceAudioAtHits:
                     info.setInfo ("Slice at Hits", "Cut the selected audio clips at every hit (transient)", "Audio", 0);
                     info.addDefaultKeypress ('h', alt | shift);
+                    break;
+                case sliceAudioToSampler:
+                    info.setInfo ("Slice to Sampler Channel", "Chop the selected audio clip at its hits into a new sampler channel, a slice a key from C5, with a pattern that plays it back", "Audio", 0);
+                    info.addDefaultKeypress ('s', alt | shift);
                     break;
                 case pitchAudioUp:
                     info.setInfo ("Pitch Up", "Raise the selected audio clips a semitone", "Audio", 0);
@@ -1286,6 +1291,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case followTempo:           playlist.toggleFollowTempoOfSelectedAudio(); break;
         case sliceAudioOnGrid:      playlist.sliceSelectedAudio (false); break;
         case sliceAudioAtHits:      playlist.sliceSelectedAudio (true); break;
+        case sliceAudioToSampler:   playlist.sliceSelectedAudioToSampler(); break;
         case pitchAudioUp:          playlist.transposeSelectedAudio (1.0f); break;
         case pitchAudioDown:        playlist.transposeSelectedAudio (-1.0f); break;
         case gainAudioUp:           playlist.changeGainOfSelectedAudio (1.0f); break;
@@ -1478,6 +1484,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSeparator();
             m.addCommandItem (&commandManager, sliceAudioOnGrid);
             m.addCommandItem (&commandManager, sliceAudioAtHits);
+            m.addCommandItem (&commandManager, sliceAudioToSampler);
             break;
         case 6:
             m.addCommandItem (&commandManager, toggleMixer);

@@ -1425,6 +1425,37 @@ void Playlist::sliceSelectedAudio (bool atHits)
     grid->repaint();
 }
 
+void Playlist::sliceSelectedAudioToSampler()
+{
+    const auto clips = getSelectedAudioClips();
+
+    if (clips.isEmpty())
+        return;
+
+    // The first selected clip, at its hits (or on the grid when it has none).
+    auto& p = project();
+    auto* clip = clips.getFirst();
+    auto points = p.findTransients (*clip);
+
+    if (points.isEmpty())
+        points = p.getGridSlicePoints (*clip, snapBeats() > 0.0 ? snapBeats() : 1.0);
+
+    p.beginUndoStep();
+    juce::String error;
+
+    const auto name = clip->getName();
+
+    if (auto* track = p.sliceAudioClipToSampler (*clip, points, error))
+    {
+        auto* notes = p.getPatternClip (*track);
+        const int slices = notes != nullptr ? notes->getSequence().getNumNotes() : 0;
+        actions.flash ("Chopped " + name + " into " + juce::String (slices) + " slices on " + track->getName()
+                       + ": play them from C5 up, or move the notes in the piano roll.");
+    }
+    else
+        actions.flash (error);
+}
+
 void Playlist::transposeSelectedAudio (float semitones)
 {
     const auto clips = getSelectedAudioClips();
@@ -1532,6 +1563,7 @@ void Playlist::showAudioClipMenu (te::WaveAudioClip& clip, juce::Point<int> scre
     m.addSeparator();
     m.addItem ("Slice on the Grid", runner (commands::sliceAudioOnGrid));
     m.addItem ("Slice at Hits", runner (commands::sliceAudioAtHits));
+    m.addItem ("Slice to a Sampler Channel", runner (commands::sliceAudioToSampler));
     m.addSeparator();
     m.addItem ("Delete", runner (commands::deleteNotes));
 
