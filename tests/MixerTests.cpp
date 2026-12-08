@@ -43,12 +43,12 @@ TEST_CASE ("Inserts are mixer tracks, not channels, and channels play into them 
     test::TempFolder temp;
     auto p = Project::createNew (test::engine());
     auto& channel = sineChannel (*p, temp.folder);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     p->beginUndoStep();
     auto& insert1 = newInsert (*p);
     auto& insert2 = newInsert (*p);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     CHECK (insert1.getName() == "Insert 1");
     CHECK (insert2.getName() == "Insert 2");
@@ -72,7 +72,7 @@ TEST_CASE ("Inserts are mixer tracks, not channels, and channels play into them 
     // Removing an insert sends its channels back to the master.
     p->beginUndoStep();
     p->removeInsert (insert2);
-    test::pumpMessages (100);
+    test::settle (*p);
     CHECK (p->getInserts().size() == 1);
     CHECK (p->getChannelInsert (channel) == nullptr);
 
@@ -91,7 +91,7 @@ TEST_CASE ("A channel's sound goes through its insert's fader and mute, then the
     auto p = Project::createNew (test::engine());
     auto& channel = sineChannel (*p, temp.folder);
     auto& insert = newInsert (*p);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     const auto direct = loudness (*p);
     REQUIRE (direct > 0.1f);
@@ -127,7 +127,7 @@ TEST_CASE ("An insert sends to another insert, post-fader, without loops", "[mix
     auto& b = newInsert (*p);
     auto& c = newInsert (*p);
     p->setChannelInsert (channel, &a);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     const auto aAlone = loudness (*p);
     REQUIRE (aAlone > 0.1f);
@@ -250,7 +250,7 @@ TEST_CASE ("The inspector edits the selected mixer track's effects, or else the 
     // A deleted insert is no longer selected.
     p->setSelectedMixerTrack (&insert);
     p->removeInsert (insert);
-    test::pumpMessages (100);
+    test::settle (*p);
     CHECK_FALSE (p->isMixerTrackSelected());
     CHECK (p->getSelectedEffectList() == &channel.pluginList);
 }
@@ -262,7 +262,7 @@ TEST_CASE ("Freezing renders a channel to audio, even one playing into an insert
     auto& channel = sineChannel (*p, temp.folder);
     auto& insert = newInsert (*p);
     p->setChannelInsert (channel, &insert);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     juce::String error;
     REQUIRE (p->freezeChannel (channel, error));
@@ -303,7 +303,7 @@ TEST_CASE ("Bouncing a channel's pattern makes a sampler channel that sounds the
     p->setStep (*channel, 0, true);
     auto& insert = newInsert (*p);
     p->setChannelInsert (*channel, &insert);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     const auto reference = test::render (*p);
     const auto original = test::peak (reference, 0, (int) (0.3 * 44100));
@@ -316,7 +316,7 @@ TEST_CASE ("Bouncing a channel's pattern makes a sampler channel that sounds the
     auto* bounced = p->bounceChannel (*channel, temp.folder.getChildFile ("Bounces"), error);
     INFO (error);
     REQUIRE (bounced != nullptr);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     CHECK (p->getChannels().size() == 2);
     CHECK (channel->isMuted (false));
@@ -329,7 +329,7 @@ TEST_CASE ("Bouncing a channel's pattern makes a sampler channel that sounds the
     CHECK (test::peak (b, 0, (int) (0.3 * 44100)) == Catch::Approx (original).margin (0.01));
 
     p->undo();
-    test::pumpMessages (100);
+    test::settle (*p);
     CHECK (p->getChannels().size() == 1);
     CHECK_FALSE (channel->isMuted (false));   // the original plays again
 }

@@ -139,7 +139,7 @@ TEST_CASE ("A compressor ducks one channel under another through its sidechain, 
     auto p = Project::createNew (test::engine());
     auto& pad = sineChannel (*p, temp.folder.getChildFile ("Pad.wav"), 0.05f);    // under the threshold
     auto& kick = sineChannel (*p, temp.folder.getChildFile ("Kick.wav"), 0.5f);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     // The pad on the left, the kick on the right: the left channel is the pad alone.
     p->setChannelPan (pad, -1.0f);

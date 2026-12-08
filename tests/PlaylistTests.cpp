@@ -58,7 +58,7 @@ TEST_CASE ("Placing a pattern copies its clips onto the song timeline", "[playli
     const auto pattern = p->getCurrentPattern();
     const auto bar = barSeconds (*p);
 
-    test::pumpMessages();
+    test::settle (*p);
 
     p->beginUndoStep();
     p->setStep (drums, 0, true);
@@ -67,7 +67,7 @@ TEST_CASE ("Placing a pattern copies its clips onto the song timeline", "[playli
     CHECK (p->getSongLengthBeats() == 0.0);
     CHECK_THAT (p->getPatternTimeRange (pattern).getStart().inSeconds(), WithinAbs (0.0, 1.0e-9)); // empty song: patterns at 0
 
-    test::pumpMessages();
+    test::settle (*p);
 
     p->beginUndoStep();
     const auto first = p->addPlacement (pattern, 0, 4.0);  // bar 2
@@ -97,18 +97,18 @@ TEST_CASE ("Placing a pattern copies its clips onto the song timeline", "[playli
 
     SECTION ("undo removes the placements and their copies; redo brings them back")
     {
-        test::pumpMessages();
+        test::settle (*p);
         p->undo();
-        test::pumpMessages();
+        test::settle (*p);
         CHECK (p->getPlacements().isEmpty());
         CHECK (songClips (*p, drums).isEmpty());
         CHECK_THAT (p->getPatternTimeRange (pattern).getStart().inSeconds(), WithinAbs (0.0, 1.0e-9));
         CHECK_THAT (p->getPatternClip (drums)->getPosition().getStart().inSeconds(), WithinAbs (0.0, 1.0e-6));
 
-        test::pumpMessages();
+        test::settle (*p);
 
         p->redo();
-        test::pumpMessages();
+        test::settle (*p);
         CHECK (p->getPlacements().size() == 2);
         copies = songClips (*p, drums);
         REQUIRE (copies.size() == 2);
@@ -118,7 +118,7 @@ TEST_CASE ("Placing a pattern copies its clips onto the song timeline", "[playli
 
     SECTION ("note edits reach every placement, and undo with them")
     {
-        test::pumpMessages();
+        test::settle (*p);
         p->beginUndoStep();
         p->setStep (drums, 4, true);
         p->setStep (bass, 2, true); // bass's first notes in the pattern: it gets copies too
@@ -130,7 +130,7 @@ TEST_CASE ("Placing a pattern copies its clips onto the song timeline", "[playli
         CHECK (noteStarts (*songClips (*p, bass)[0]) == juce::Array<double> { 0.5 });
 
         // A moved note (same notes, new start) and a whole rewrite.
-        test::pumpMessages();
+        test::settle (*p);
         p->beginUndoStep();
         p->editPatternNotes (drums, [] (te::MidiList& notes, juce::UndoManager& um)
         {
@@ -144,17 +144,17 @@ TEST_CASE ("Placing a pattern copies its clips onto the song timeline", "[playli
             CHECK (starts.contains (0.25));
         }
 
-        test::pumpMessages();
+        test::settle (*p);
 
         p->undo();
-        test::pumpMessages();
+        test::settle (*p);
         for (auto* c : songClips (*p, drums))
             CHECK (noteStarts (*c) == juce::Array<double> { 0.0, 1.0, 2.0 });
 
-        test::pumpMessages();
+        test::settle (*p);
 
         p->undo();
-        test::pumpMessages();
+        test::settle (*p);
         for (auto* c : songClips (*p, drums))
             CHECK (noteStarts (*c) == juce::Array<double> { 0.0, 2.0 });
         CHECK (songClips (*p, bass).isEmpty());
@@ -162,7 +162,7 @@ TEST_CASE ("Placing a pattern copies its clips onto the song timeline", "[playli
 
     SECTION ("moving, resizing and removing placements")
     {
-        test::pumpMessages();
+        test::settle (*p);
         p->beginUndoStep();
         p->movePlacement (second, 3, 16.0);
         CHECK (p->getPlacement (second).lane == 3);
@@ -170,7 +170,7 @@ TEST_CASE ("Placing a pattern copies its clips onto the song timeline", "[playli
         CHECK_THAT (songClips (*p, drums)[1]->getPosition().getStart().inSeconds(), WithinAbs (4 * bar, 1.0e-6));
 
         // Longer than the pattern: the copy loops it.
-        test::pumpMessages();
+        test::settle (*p);
         p->beginUndoStep();
         p->setPlacementLength (first, 10.0);
         auto* copy = songClips (*p, drums)[0];
@@ -178,7 +178,7 @@ TEST_CASE ("Placing a pattern copies its clips onto the song timeline", "[playli
         CHECK (copy->isLooping());
         CHECK_THAT (copy->getLoopLengthBeats().inBeats(), WithinAbs (4.0, 1.0e-9));
 
-        test::pumpMessages();
+        test::settle (*p);
 
         p->beginUndoStep();
         p->removePlacement (second);
@@ -186,23 +186,23 @@ TEST_CASE ("Placing a pattern copies its clips onto the song timeline", "[playli
         CHECK (songClips (*p, drums).size() == 1);
         CHECK_THAT (p->getSongLengthBeats(), WithinAbs (14.0, 1.0e-9));
 
-        test::pumpMessages();
+        test::settle (*p);
 
         p->undo();
-        test::pumpMessages();
+        test::settle (*p);
         CHECK (p->getPlacements().size() == 2);
         CHECK (songClips (*p, drums).size() == 2);
 
-        test::pumpMessages();
+        test::settle (*p);
 
         p->undo();
 
-        test::pumpMessages();
+        test::settle (*p);
 
-        test::pumpMessages();
+        test::settle (*p);
 
         p->undo();
-        test::pumpMessages();
+        test::settle (*p);
         CHECK (p->getPlacement (second).lane == 1);
         CHECK_THAT (p->getPlacement (first).length, WithinAbs (4.0, 1.0e-9));
         CHECK_THAT (songClips (*p, drums)[1]->getPosition().getStart().inSeconds(), WithinAbs (2 * bar, 1.0e-6));
@@ -210,7 +210,7 @@ TEST_CASE ("Placing a pattern copies its clips onto the song timeline", "[playli
 
     SECTION ("a placement follows its pattern's length until it is resized")
     {
-        test::pumpMessages();
+        test::settle (*p);
         p->beginUndoStep();
         p->setPatternBars (pattern, 2);
         CHECK_THAT (p->getPlacement (first).length, WithinAbs (8.0, 1.0e-9));
@@ -223,24 +223,24 @@ TEST_CASE ("Placing a pattern copies its clips onto the song timeline", "[playli
 
     SECTION ("deleting a pattern removes its placements; undo restores them")
     {
-        test::pumpMessages();
+        test::settle (*p);
         p->beginUndoStep();
         const auto other = p->addPattern();
         p->setStep (bass, 0, true);
         p->addPlacement (other, 2, 0.0);
         REQUIRE (songClips (*p, bass).size() == 1);
 
-        test::pumpMessages();
+        test::settle (*p);
 
         p->beginUndoStep();
         p->deletePattern (pattern);
         CHECK (p->getPlacements().size() == 1);
         CHECK (songClips (*p, drums).isEmpty());
 
-        test::pumpMessages();
+        test::settle (*p);
 
         p->undo();
-        test::pumpMessages();
+        test::settle (*p);
         CHECK (p->getPlacements().size() == 3);
         CHECK (songClips (*p, drums).size() == 2);
     }
@@ -254,13 +254,13 @@ TEST_CASE ("Song mode plays the playlist", "[playlist]")
     const auto bar = barSeconds (*p);
     auto& transport = p->getEdit().getTransport();
 
-    test::pumpMessages();
+    test::settle (*p);
 
     p->beginUndoStep();
     p->setStep (track, 0, true);
     p->addPlacement (pattern, 0, 0.0);
     p->addPlacement (pattern, 0, 6.0); // ends half way through bar 3
-    test::pumpMessages();
+    test::settle (*p);
 
     PlaylistListener listener;
     p->addListener (&listener);
@@ -271,7 +271,7 @@ TEST_CASE ("Song mode plays the playlist", "[playlist]")
     CHECK (transport.looping.get());
 
     p->setPlayMode (Project::PlayMode::song);
-    test::pumpMessages();
+    test::settle (*p);
     CHECK (listener.playlist == 1);
     CHECK (p->getChangeCounter() == counter); // not an edit
 
@@ -328,7 +328,7 @@ TEST_CASE ("The playlist and play mode are saved with the project", "[playlist]"
     {
         auto p = Project::createNew (test::engine());
         auto& track = addSynthChannel (*p);
-        test::pumpMessages();
+        test::settle (*p);
         p->beginUndoStep();
         p->setStep (track, 0, true);
         placementId = p->addPlacement (p->getCurrentPattern(), 2, 8.0);
@@ -351,7 +351,7 @@ TEST_CASE ("The playlist and play mode are saved with the project", "[playlist]"
     CHECK (! p->hasUnsavedChanges());
 
     // Ids are never reused.
-    test::pumpMessages();
+    test::settle (*p);
     p->beginUndoStep();
     CHECK (p->addPlacement (p->getCurrentPattern(), 0, 0.0) > placementId);
 }
@@ -373,7 +373,7 @@ TEST_CASE ("The song and a pattern export to WAV files", "[playlist][export]")
         p->setStep (track, s, true);
     p->addPlacement (p->getCurrentPattern(), 0, 0.0);
     p->addPlacement (p->getCurrentPattern(), 0, 4.0);
-    test::pumpMessages();
+    test::settle (*p);
 
     auto render = [&] (const Project::ExportOptions& o)
     {

@@ -38,14 +38,14 @@ TEST_CASE ("Audio files go in the playlist on audio tracks of their own, undoabl
     test::TempFolder temp;
     auto p = Project::createNew (test::engine());
     auto wav = sine (temp.folder.getChildFile ("Pad.wav"), 1.0);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     p->beginUndoStep();
     juce::String error;
     auto* clip = p->addAudioClip (wav, 2, 4.0, error);
     INFO (error);
     REQUIRE (clip != nullptr);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     CHECK (Project::getAudioClipLane (*clip) == 2);
     REQUIRE (p->getAudioTracks().size() == 1);
@@ -67,12 +67,12 @@ TEST_CASE ("Audio files go in the playlist on audio tracks of their own, undoabl
     CHECK (clip->getPosition().getStart().inSeconds() == Catch::Approx (0.0));
 
     p->undo();
-    test::pumpMessages (100);
+    test::settle (*p);
     CHECK (Project::getAudioClipLane (*clip) == 2);
     CHECK (clip->getPosition().getStart().inSeconds() == Catch::Approx (2.0));
 
     p->undo();
-    test::pumpMessages (100);
+    test::settle (*p);
     CHECK (p->getAudioClips().isEmpty());
     CHECK (p->getAudioTracks().isEmpty());
 
@@ -119,7 +119,7 @@ TEST_CASE ("Stretched and reversed audio clips play in time", "[audio][render]")
 
     // Through the time-stretcher (its latency is made up for): the hit stays at 0.25 s.
     p->setAudioClipFollowsTempo (*clip, true);
-    test::pumpMessages (200);
+    test::settle (*p);
     auto stretched = test::render (*p);
     CHECK (test::peak (stretched, samplesAt (0.24), samplesAt (0.28)) > 0.1f);
     CHECK (test::peak (stretched, samplesAt (0.3), samplesAt (1.0)) < 0.05f);
@@ -174,7 +174,7 @@ TEST_CASE ("Audio clip reverse, pitch and tempo-following settings stick and und
     juce::String error;
     auto* clip = p->addAudioClip (wav, 0, 0.0, error);
     REQUIRE (clip != nullptr);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     p->beginUndoStep();
     p->setAudioClipReversed (*clip, true);
@@ -196,7 +196,7 @@ TEST_CASE ("Audio clip reverse, pitch and tempo-following settings stick and und
     p->setAudioClipFollowsTempo (*clip, true);
     CHECK (Project::audioClipFollowsTempo (*clip));
     p->getEdit().tempoSequence.getTempo (0)->setBpm (60.0);
-    test::pumpMessages (200);
+    test::settle (*p);
     CHECK (clip->getPosition().getLength().inSeconds() == Catch::Approx (4.0).margin (0.05));
 }
 
@@ -219,13 +219,13 @@ TEST_CASE ("Slicing a clip to a sampler plays each slice from its own key, in ti
     juce::String error;
     auto* clip = p->addAudioClip (wav, 0, 0.0, error);
     REQUIRE (clip != nullptr);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     p->beginUndoStep();
     auto* track = p->sliceAudioClipToSampler (*clip, { 1.0, 2.0, 3.0 }, error);
     INFO (error);
     REQUIRE (track != nullptr);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     auto* sampler = dynamic_cast<SamplerPlugin*> (p->getInstrument (*track));
     REQUIRE (sampler != nullptr);
@@ -246,10 +246,10 @@ TEST_CASE ("Slicing a clip to a sampler plays each slice from its own key, in ti
 
     // One undo step; redo brings the slices back with the sampler.
     p->undo();
-    test::pumpMessages (100);
+    test::settle (*p);
     CHECK (p->getChannels().isEmpty());
     p->redo();
-    test::pumpMessages (100);
+    test::settle (*p);
     REQUIRE (p->getChannels().size() == 1);
     track = p->getChannels().getFirst();
     sampler = dynamic_cast<SamplerPlugin*> (p->getInstrument (*track));
@@ -261,7 +261,7 @@ TEST_CASE ("Slicing a clip to a sampler plays each slice from its own key, in ti
     p->beginUndoStep();
     p->removeAudioClip (*p->getAudioClips().getFirst());
     p->getEdit().tempoSequence.getTempo (0)->setBpm (60.0);
-    test::pumpMessages (200);
+    test::settle (*p);
 
     auto b = test::render (*p);
     const auto first = test::peak (b, 0, samplesAt (0.05));
@@ -310,7 +310,7 @@ TEST_CASE ("The slicer cuts audio clips on the beat grid or at hits, without mov
     REQUIRE (clip != nullptr);
 
     auto before = test::render (*p);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     const auto grid = p->getGridSlicePoints (*clip, 1.0);
     CHECK (grid == juce::Array<double> { 1.0, 2.0, 3.0 });
@@ -323,7 +323,7 @@ TEST_CASE ("The slicer cuts audio clips on the beat grid or at hits, without mov
     p->beginUndoStep();
     auto pieces = p->sliceAudioClip (*clip, grid);
     REQUIRE (pieces.size() == 4);
-    test::pumpMessages (100);
+    test::settle (*p);
     CHECK (p->getAudioClips().size() == 4);
 
     for (int i = 0; i < pieces.size(); ++i)
@@ -338,7 +338,7 @@ TEST_CASE ("The slicer cuts audio clips on the beat grid or at hits, without mov
     CHECK (test::peak (after, samplesAt (1.24), samplesAt (1.28)) == Catch::Approx (test::peak (before, samplesAt (1.24), samplesAt (1.28))).margin (0.01));
 
     p->undo();
-    test::pumpMessages (100);
+    test::settle (*p);
     CHECK (p->getAudioClips().size() == 1);
 }
 
@@ -420,7 +420,7 @@ TEST_CASE ("Recording an armed audio track makes a clip on its lane, and undo re
     p->setArmedTrack (track);
     CHECK (p->getArmedTrack() == track);
     p->setRecordLane (3);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     REQUIRE (p->startRecording (error));
     INFO (error);
@@ -429,7 +429,7 @@ TEST_CASE ("Recording an armed audio track makes a clip on its lane, and undo re
 
     r.feed (1.0);
     p->stopRecording();
-    test::pumpMessages (200);
+    test::settle (*p);
     CHECK_FALSE (p->isRecording());
 
     auto clips = p->getAudioClips();
@@ -451,7 +451,7 @@ TEST_CASE ("Recording an armed audio track makes a clip on its lane, and undo re
     CHECK (audio.getMagnitude (0, audio.getNumSamples()) > 0.3f);
 
     p->undo();
-    test::pumpMessages (100);
+    test::settle (*p);
     CHECK (p->getAudioClips().isEmpty());
 
     p->setArmedTrack (nullptr);
@@ -467,7 +467,7 @@ TEST_CASE ("Punch records only inside the time selection", "[audio][recording]")
     REQUIRE (track != nullptr);
     p->setArmedTrack (track);
     p->setPunchEnabled (true);
-    test::pumpMessages (100);
+    test::settle (*p);
 
     CHECK_FALSE (p->startRecording (error));   // no selection to punch into
     CHECK (error.contains ("time selection"));
@@ -482,7 +482,7 @@ TEST_CASE ("Punch records only inside the time selection", "[audio][recording]")
     CHECK_FALSE (p->getEdit().getTransport().looping.get());   // punch plays straight through
     r.feed (2.5);
     p->stop();
-    test::pumpMessages (200);
+    test::settle (*p);
     CHECK (p->getEdit().getTransport().looping.get() == p->isLoopEnabled());
 
     auto clips = p->getAudioClips();
@@ -503,13 +503,13 @@ TEST_CASE ("Loop recording keeps each pass as a take", "[audio][recording][undo]
     p->setPlayMode (Project::PlayMode::song);
     p->setLoopEnabled (true);
     p->setTimeSelection ({ 0.0, 4.0 });   // two seconds
-    test::pumpMessages (100);
+    test::settle (*p);
 
     REQUIRE (p->startRecording (error));
     CHECK (p->getEdit().getTransport().looping.get());
     r.feed (4.5);                          // two passes and a bit
     p->stopRecording();
-    test::pumpMessages (200);
+    test::settle (*p);
 
     auto clips = p->getAudioClips();
     REQUIRE (clips.size() == 1);
@@ -529,11 +529,11 @@ TEST_CASE ("Loop recording keeps each pass as a take", "[audio][recording][undo]
     // The second pass is what plays now.
     p->setArmedTrack (nullptr);
     p->setTimeSelection ({});
-    test::pumpMessages (200);
+    test::settle (*p);
     auto b = test::render (*p);
     CHECK (test::peak (b, samplesAt (0.5), samplesAt (1.5)) > 0.1f);
 
     p->undo();
-    test::pumpMessages (100);
+    test::settle (*p);
     CHECK (p->getAudioClipTake (clip) == 0);
 }
