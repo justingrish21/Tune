@@ -10,7 +10,7 @@
 #include "ui/shell/Playlist.h"
 #include "ui/shell/Workspace.h"
 #include "ui/shell/Inspector.h"
-#include "ui/shell/PluginBrowser.h"
+#include "ui/shell/BrowserPanel.h"
 #include "ui/panels/PanelWindow.h"
 #include "ui/design/Theme.h"
 
@@ -26,6 +26,7 @@ namespace tune
 class MainComponent  : public juce::Component,
                        public juce::ApplicationCommandTarget,
                        public juce::MenuBarModel,
+                       public juce::DragAndDropContainer,
                        public AppActions,
                        private Session::Listener,
                        private juce::FocusChangeListener,
@@ -71,7 +72,7 @@ private:
     ComputerKeyboard& keyboard;
 
     ui::TransportBar transport;
-    ui::PluginBrowser browser;
+    ui::BrowserPanel browser;
     ui::Playlist playlist;
     ui::ChannelList channels;
     ui::PianoRoll pianoRoll;

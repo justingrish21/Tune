@@ -29,6 +29,8 @@ public:
 
     /// Puts the cursor in the search box (Ctrl+F).
     void focusSearch();
+    /// Off when a BrowserPanel draws the header (its tabs replace the title).
+    void setTitleShown (bool shouldShow)   { titleShown = shouldShow; repaint(); }
     /// Where Escape in the search box sends keyboard focus.
     std::function<void()> onFinishedSearching;
 
@@ -48,6 +50,7 @@ private:
     PluginCatalog& catalog;
     AppActions& actions;
     Filter filter = Filter::all;
+    bool titleShown = true;
     std::vector<Entry> entries;
 
     SearchField search { "Search plugins" };

@@ -58,6 +58,8 @@ target_sources(Tune PRIVATE
     ui/shell/Workspace.h            ui/shell/Workspace.cpp
     ui/shell/Inspector.h            ui/shell/Inspector.cpp
     ui/shell/PluginBrowser.h        ui/shell/PluginBrowser.cpp
+    ui/shell/SampleBrowser.h        ui/shell/SampleBrowser.cpp
+    ui/shell/BrowserPanel.h         ui/shell/BrowserPanel.cpp
 
     ui/panels/AudioSettings.h       ui/panels/AudioSettings.cpp
     ui/panels/PluginManager.h       ui/panels/PluginManager.cpp

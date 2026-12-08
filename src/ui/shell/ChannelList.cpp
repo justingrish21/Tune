@@ -4,6 +4,7 @@
 #include "ui/design/Fonts.h"
 #include "ui/design/Icons.h"
 #include "ui/panels/PluginWindow.h"
+#include "SampleBrowser.h"
 
 namespace tune::ui
 {
@@ -782,6 +783,121 @@ void ChannelList::layoutRows()
     }
 
     rowHolder.setSize (w, y + metrics::s);
+}
+
+//==============================================================================
+ChannelList::Row* ChannelList::rowAt (juce::Point<int> p) const
+{
+    if (! viewport.getBounds().contains (p))
+        return nullptr;
+
+    for (auto* row : rows)
+        if (getLocalArea (row, row->getLocalBounds()).contains (p))
+            return row;
+
+    return nullptr;
+}
+
+void ChannelList::setDropTarget (juce::Point<int> p)
+{
+    auto* row = rowAt (p);
+    const auto id = row != nullptr ? row->getTrack().itemID : te::EditItemID();
+
+    if (! dropping || id != dropChannel)
+    {
+        dropping = true;
+        dropChannel = id;
+        repaint();
+    }
+}
+
+void ChannelList::clearDropTarget()
+{
+    if (dropping)
+    {
+        dropping = false;
+        repaint();
+    }
+}
+
+void ChannelList::dropSamples (const juce::Array<juce::File>& files, juce::Point<int> p)
+{
+    clearDropTarget();
+
+    if (files.isEmpty())
+        return;
+
+    // The first sample replaces the sound of the channel it was dropped on; the rest (or all
+    // of them, dropped below the channels) become new sampler channels.
+    int first = 0;
+
+    if (auto* row = rowAt (p))
+    {
+        actions.setChannelSample (row->getTrack().itemID, files[0]);
+        first = 1;
+    }
+
+    for (int i = first; i < files.size(); ++i)
+        actions.addSamplerChannel (files[i]);
+}
+
+bool ChannelList::isInterestedInDragSource (const SourceDetails& d)
+{
+    return sampleFromDragDescription (d.description) != juce::File();
+}
+
+void ChannelList::itemDropped (const SourceDetails& d)
+{
+    dropSamples ({ sampleFromDragDescription (d.description) }, d.localPosition.toInt());
+}
+
+bool ChannelList::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (auto& f : files)
+        if (SampleLibrary::isAudioFile (juce::File (f)))
+            return true;
+
+    return false;
+}
+
+void ChannelList::filesDropped (const juce::StringArray& paths, int x, int y)
+{
+    juce::Array<juce::File> files;
+
+    for (auto& path : paths)
+        if (SampleLibrary::isAudioFile (juce::File (path)))
+            files.add (juce::File (path));
+
+    dropSamples (files, { x, y });
+}
+
+void ChannelList::paintOverChildren (juce::Graphics& g)
+{
+    if (! dropping)
+        return;
+
+    const auto& c = colours();
+    g.setColour (c.accent);
+
+    Row* target = nullptr;
+    for (auto* row : rows)
+        if (row->getTrack().itemID == dropChannel)
+            target = row;
+
+    if (target != nullptr)
+    {
+        // Onto a channel: outline it.
+        auto area = getLocalArea (target, target->getLocalBounds()).getIntersection (viewport.getBounds());
+        g.drawRoundedRectangle (area.toFloat().reduced (1.5f), metrics::radius, 2.0f);
+    }
+    else
+    {
+        // Below the channels: a new one.
+        auto area = viewport.getBounds().reduced (metrics::s);
+        g.drawRoundedRectangle (area.toFloat(), metrics::radiusLarge, 2.0f);
+        g.setFont (fonts::semibold (fonts::body));
+        g.drawText ("Drop to add a sampler channel", area.removeFromBottom (36), juce::Justification::centred, false);
+    }
 }
 
 } // namespace tune::ui

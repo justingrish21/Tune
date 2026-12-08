@@ -46,7 +46,7 @@ SamplerEditor::SamplerEditor (SamplerPlugin& s, std::function<void (const juce::
     {
         sampler.edit.getUndoManager().beginNewTransaction();
         sampler.reverse = reverseButton.getToggleState();
-        repaint (waveArea);
+        repaint (waveArea.expanded (8, 0)); // the markers' grips reach past the edges
     };
     addAndMakeVisible (reverseButton);
 
@@ -274,7 +274,7 @@ void SamplerEditor::mouseMove (const juce::MouseEvent& e)
     {
         hovering = m;
         setMouseCursor (m != Marker::none ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
-        repaint (waveArea);
+        repaint (waveArea.expanded (8, 0)); // the markers' grips reach past the edges
     }
 }
 
@@ -299,13 +299,13 @@ void SamplerEditor::mouseDrag (const juce::MouseEvent& e)
     else
         sampler.endParam->setParameter (juce::jmax (fraction, sampler.startParam->getCurrentValue() + gap), juce::sendNotification);
 
-    repaint (waveArea);
+    repaint (waveArea.expanded (8, 0)); // the markers' grips reach past the edges
 }
 
 void SamplerEditor::mouseUp (const juce::MouseEvent&)
 {
     dragging = Marker::none;
-    repaint (waveArea);
+    repaint (waveArea.expanded (8, 0)); // the markers' grips reach past the edges
 }
 
 //==============================================================================
@@ -347,7 +347,7 @@ void SamplerEditor::timerCallback()
     }
     else
     {
-        repaint (waveArea); // markers follow undo and automation
+        repaint (waveArea.expanded (8, 0)); // the markers' grips reach past the edges // markers follow undo and automation
     }
 }
 

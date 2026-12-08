@@ -59,6 +59,7 @@ public:
     //==============================================================================
     juce::String getName() const override                   { return "Sampler"; }
     juce::String getPluginType() override                   { return xmlTypeName; }
+    juce::String getVendor() override                       { return "Tune"; }
     juce::String getShortName (int) override                { return "Smplr"; }
     juce::String getSelectableDescription() override        { return "Sampler"; }
     bool isSynth() override                                 { return true; }

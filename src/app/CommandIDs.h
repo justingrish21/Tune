@@ -73,6 +73,8 @@ enum : int
     toggleBrowser,
     toggleInspector,
     findPlugin,
+    findSample,
+    addSampleFolder,
     toggleAppearance,
 
     // Options

@@ -16,6 +16,8 @@ namespace tune::ui
     selected channel). The current step lights up while playing.
 */
 class ChannelList  : public juce::Component,
+                     public juce::DragAndDropTarget,
+                     public juce::FileDragAndDropTarget,
                      private Session::Listener,
                      private Project::Listener,
                      private juce::Timer
@@ -30,6 +32,20 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    void paintOverChildren (juce::Graphics&) override;
+
+    // Samples dropped from the browser or the desktop: onto a channel replaces its sound,
+    // anywhere else adds a sampler channel.
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragEnter (const SourceDetails& d) override      { setDropTarget (d.localPosition.toInt()); }
+    void itemDragMove (const SourceDetails& d) override       { setDropTarget (d.localPosition.toInt()); }
+    void itemDragExit (const SourceDetails&) override         { clearDropTarget(); }
+    void itemDropped (const SourceDetails&) override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int x, int y) override  { setDropTarget ({ x, y }); }
+    void fileDragMove (const juce::StringArray&, int x, int y) override   { setDropTarget ({ x, y }); }
+    void fileDragExit (const juce::StringArray&) override                 { clearDropTarget(); }
+    void filesDropped (const juce::StringArray&, int x, int y) override;
 
     class Row;
     class StepStrip;
@@ -41,6 +57,13 @@ private:
     juce::Viewport viewport;
     juce::Component rowHolder;
     IconButton addButton { "plus", "Add an instrument channel", IconButton::Style::accent };
+
+    bool dropping = false;
+    te::EditItemID dropChannel;   // invalid: a new channel
+    void setDropTarget (juce::Point<int>);
+    void clearDropTarget();
+    Row* rowAt (juce::Point<int>) const;
+    void dropSamples (const juce::Array<juce::File>&, juce::Point<int>);
 
     void rebuild();
     void layoutRows();

@@ -33,6 +33,8 @@ void SamplePreview::play (const juce::File& f, const te::Edit* matchTempoOf)
     transport.setPosition (te::TimePosition());
     transport.ensureContextAllocated();
     transport.play (false);
+    playing = true;
+    startedAt = juce::Time::getMillisecondCounterHiRes();
 
     startTimerHz (20);
 
@@ -45,23 +47,24 @@ void SamplePreview::stop()
     stopTimer();
 
     if (edit != nullptr && edit->getTransport().isPlaying())
-    {
         edit->getTransport().stop (false, true);
 
-        if (onStateChanged)
-            onStateChanged();
-    }
+    if (std::exchange (playing, false) && onStateChanged)
+        onStateChanged();
 }
 
 bool SamplePreview::isPlaying() const
 {
-    return edit != nullptr && edit->getTransport().isPlaying();
+    return playing;
 }
 
 void SamplePreview::timerCallback()
 {
-    // Played to the end (with a moment for the tail).
-    if (edit == nullptr || edit->getTransport().getPosition().inSeconds() > length + 0.1)
+    // Played to the end (with a moment for the tail), or stopped by itself. Timed by the clock,
+    // not the transport position, which stands still if the playback graph is rebuilt.
+    const auto elapsed = (juce::Time::getMillisecondCounterHiRes() - startedAt) / 1000.0;
+
+    if (edit == nullptr || elapsed > length + 0.2 || (elapsed > 0.5 && ! edit->getTransport().isPlaying()))
         stop();
 }
 

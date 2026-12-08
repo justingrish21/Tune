@@ -32,6 +32,8 @@ private:
     std::unique_ptr<te::Edit> edit;
     juce::File file;
     double length = 0.0;
+    double startedAt = 0.0;   // ms
+    bool playing = false;
 
     void timerCallback() override;
 

@@ -256,7 +256,8 @@ void PluginBrowser::paint (juce::Graphics& g)
 
     g.setColour (c.textPrimary);
     g.setFont (fonts::semibold (fonts::title));
-    g.drawText ("Plugins", getLocalBounds().reduced (metrics::l, 0).removeFromTop (44), juce::Justification::centredLeft, false);
+    if (titleShown)
+        g.drawText ("Plugins", getLocalBounds().reduced (metrics::l, 0).removeFromTop (44), juce::Justification::centredLeft, false);
 
     if (entries.empty() && emptyMessage.isNotEmpty())
     {

@@ -34,14 +34,16 @@ resources/fonts, icons  Inter (OFL) and Lucide (ISC) - embedded as TuneBinaryDat
 resources/AppIcon.svg   the app icon (source of the .icns/.ico)
 src/engine/             tune_core: no UI. TuneEngine, Project (+ ProjectPatterns, ProjectPlaylist, ProjectIDs), PluginCatalog,
                         PluginScanner (out-of-process scan helper), ProcessUtils, CrashLog, Autosave, LiveInput,
-                        Music.h
+                        SamplerPlugin (Tune's sampler), SamplePreview, SampleLibrary, Music.h
 src/app/                Main, Session (open/save/recovery), MainComponent (commands, menus), ComputerKeyboard,
                         PluginWindowKeys, CrashReporter ("Tune quit unexpectedly" window)
 src/ui/design/          Theme (palette, metrics), Fonts, Icons, TuneLookAndFeel
 src/ui/controls/        IconButton, ValueField, Knob, Fader, LevelMeter, ReadoutBubble, SearchField
 src/ui/shell/           TransportBar, PatternSelector, StatusBar, Workspace (the panes, detachable), Playlist,
-                        ChannelList (the channel rack), PianoRoll, EditorCommands, Inspector, PluginBrowser
-src/ui/panels/          AudioSettings, PluginManager, PluginWindow (TuneUIBehaviour), PanelWindow, ExportPanel, AboutPanel
+                        ChannelList (the channel rack), PianoRoll, EditorCommands, Inspector, BrowserPanel
+                        (PluginBrowser + SampleBrowser)
+src/ui/panels/          AudioSettings, PluginManager, PluginWindow (TuneUIBehaviour), PanelWindow, ExportPanel, AboutPanel,
+                        SamplerEditor
 tests/                  Catch2 engine tests (link tune_core)
 ```
 
@@ -92,7 +94,24 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
   (`te::PluginManager::startChildProcessPluginScan` in `initialise`), so
   `moreThanOneInstanceAllowed()` must return true.
 - Tracktion's built-in plugins are not offered: they have no editor yet, and showing them
-  without one would be fake UI.
+  without one would be fake UI. Tune's own plugins (`SamplerPlugin`) register with
+  `createBuiltInType` and have an editor through a factory MainComponent sets
+  (`SamplerPlugin::editorFactory`), so the engine stays free of UI.
+- Sampler (`SamplerPlugin`): the sample is read on the message thread and published to the
+  audio thread through an atomic pointer; the old one is freed 2 s later by a timer, never on
+  the audio thread. The `file` property is the source of truth (undo, project load): a 4 Hz
+  timer reloads when it differs from what is loaded. Samples are referred to by absolute path.
+  `Project::setChannelSample` swaps a non-sampler instrument for a sampler at index 0 and
+  keeps the effects.
+- Sample browser: `SampleLibrary` keeps the folders and favourites (settings) and indexes the
+  folders on a background thread for search. Drag descriptions are `sample:<path>`
+  (`sampleDragDescription`); MainComponent is the DragAndDropContainer, and the channel rack,
+  the sampler window and OS file drops accept them. `SamplePreview` plays a file in an Edit of
+  its own made by `Edit::createEditForPreviewingFile`, matched to the project tempo (loops with
+  tempo metadata are stretched: Signalsmith Stretch, MIT, `TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH`).
+- Tracktion sorts the Edit's tracks asynchronously, through the undo manager, after a track is
+  added (`TrackList::handleAsyncUpdate`). A test that adds a channel and then undoes and redoes
+  must pump messages first, or the late sort clears the redo history.
 - Plugin windows float above the main window only while Tune is the foreground app
   (`PluginWindow::timerCallback`), like Ableton's.
 - Plugins run in process, so a plugin can still take Tune down. Defences: C++ exceptions
@@ -260,6 +279,7 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | Browser | Alt+F8 or Ctrl+Alt+B |
 | Inspector | Ctrl+Alt+I |
 | Find plugin | Ctrl+F |
+| Find sample / Add sample folder | Ctrl+Alt+F / Ctrl+Shift+O |
 | Dark / light appearance | Ctrl+Shift+D |
 | Audio & MIDI settings | F10 or Ctrl+, |
 | Plugin manager / Scan for new plugins | Ctrl+Shift+P / Ctrl+Shift+R |
@@ -276,7 +296,8 @@ All in Tracktion's settings file, prefixed `tune.`: `appearance`, `accent`, `sho
 `typingKeyboard`, `typingKeyboardOctave`, `pane.<playlist|rack|pianoRoll>.shown`, `pane.<...>.weight`,
 `pane.<...>.detached`, `pane.<...>.window`, `pianoRoll.snap`, `playlist.snap`, `export.sampleRate`,
 `export.bitDepth`, `export.folder`, `window.export`, `firstScanDone`, `midiInputsInitialised`,
-`audioDefaultsApplied`, `reopeningProject`, plus PluginCatalog's favourites,
+`audioDefaultsApplied`, `reopeningProject`, `browser.tab`, `samples.folders`, `samples.favourites`, `samples.openness`,
+`pianoRoll.tool`, `pianoRoll.ghostNotes`, plus PluginCatalog's favourites,
 disabled plugins and custom folders.
 
 ## Phases

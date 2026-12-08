@@ -14,6 +14,11 @@ FL Studio-style workflow and a clean, Apple-like design.
   selector and length, metronome, CPU meter, master meter.
 - Plugins: out-of-process VST3 scanning (AU too on the Mac), a searchable browser with
   favourites, a plugin manager (enable/disable, folders, blocked plugins).
+- Samples: a sample browser with your own folders, search and favourites; click a sample to
+  hear it (loops follow the project tempo), double-click or drag it to the channel rack for a
+  sampler channel, or drop it on a channel to replace its sound.
+- Sampler: root key, pitch, fine tune, volume, ADSR envelope, start/end markers on the
+  waveform, low-pass filter with resonance, reverse.
 - Channels: add an instrument, then up to ten effects; volume, pan, mute, solo, meters,
   rename, colour, clone (with the instrument's settings and effects), drag to reorder
   effects, bypass, plugin windows, latency compensation.

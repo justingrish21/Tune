@@ -24,7 +24,7 @@ namespace
 MainComponent::MainComponent (Session& s, juce::ApplicationCommandManager& cm, ComputerKeyboard& k)
     : session (s), commandManager (cm), keyboard (k),
       transport (s, cm),
-      browser (s.engine().getPluginCatalog(), *this),
+      browser (s, *this),
       playlist (s, *this),
       channels (s, *this),
       pianoRoll (s, *this),
@@ -597,7 +597,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& ids)
                     togglePianoRollFullScreen, pianoRollDraw, pianoRollPaint, pianoRollErase, pianoRollSelect,
                     pianoRollSlice, toggleGhostNotes,
                     zoomIn, zoomOut,
-                    toggleBrowser, toggleInspector, findPlugin, commands::toggleAppearance,
+                    toggleBrowser, toggleInspector, findPlugin, findSample, addSampleFolder, commands::toggleAppearance,
                     commands::showAudioSettings, commands::showPluginManager, scanForPlugins, commands::showAbout,
                     toggleTypingKeyboard, octaveDown, octaveUp });
 }
@@ -851,7 +851,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
 
         case toggleBrowser:
-            info.setInfo ("Browser", "Show or hide the plugin browser", "View", 0);
+            info.setInfo ("Browser", "Show or hide the plugin and sample browser", "View", 0);
             info.addDefaultKeypress (KP::F8Key, alt);
             info.addDefaultKeypress ('b', cmd | alt);
             info.setTicked (browserShown);
@@ -864,6 +864,14 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case findPlugin:
             info.setInfo ("Find Plugin", "Search the plugin browser", "View", 0);
             info.addDefaultKeypress ('f', cmd);
+            break;
+        case findSample:
+            info.setInfo ("Find Sample", "Search the sample browser", "View", 0);
+            info.addDefaultKeypress ('f', cmd | alt);
+            break;
+        case addSampleFolder:
+            info.setInfo ("Add Sample Folder...", "Add a folder of samples to the browser", "View", 0);
+            info.addDefaultKeypress ('o', cmd | shift);
             break;
         case commands::toggleAppearance:
             info.setInfo (ui::Theme::get().getAppearance() == ui::Appearance::dark ? "Light Appearance" : "Dark Appearance",
@@ -1011,7 +1019,17 @@ bool MainComponent::perform (const InvocationInfo& info)
         case findPlugin:
             if (! browserShown)
                 setBrowserShown (true);
-            browser.focusSearch();
+            browser.focusPluginSearch();
+            break;
+        case findSample:
+            if (! browserShown)
+                setBrowserShown (true);
+            browser.focusSampleSearch();
+            break;
+        case addSampleFolder:
+            if (! browserShown)
+                setBrowserShown (true);
+            browser.addSampleFolder();
             break;
         case commands::toggleAppearance:      toggleAppearance(); break;
 
@@ -1143,6 +1161,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (&commandManager, toggleBrowser);
             m.addCommandItem (&commandManager, toggleInspector);
             m.addCommandItem (&commandManager, findPlugin);
+            m.addCommandItem (&commandManager, findSample);
+            m.addCommandItem (&commandManager, addSampleFolder);
             m.addSeparator();
             m.addCommandItem (&commandManager, commands::toggleAppearance);
 
