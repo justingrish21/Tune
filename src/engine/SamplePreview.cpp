@@ -58,6 +58,14 @@ bool SamplePreview::isPlaying() const
     return playing;
 }
 
+double SamplePreview::getProgress() const
+{
+    if (! playing || length <= 0.0)
+        return 0.0;
+
+    return juce::jlimit (0.0, 1.0, (juce::Time::getMillisecondCounterHiRes() - startedAt) / 1000.0 / length);
+}
+
 void SamplePreview::timerCallback()
 {
     // Played to the end (with a moment for the tail), or stopped by itself. Timed by the clock,

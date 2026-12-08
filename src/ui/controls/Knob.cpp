@@ -1,6 +1,7 @@
 #include "Knob.h"
 #include "ReadoutBubble.h"
 #include "ui/design/Theme.h"
+#include "ui/design/PanelChrome.h"
 
 namespace tune::ui
 {
@@ -65,7 +66,7 @@ void Knob::paint (juce::Graphics& g)
     // Track
     juce::Path track;
     track.addCentredArc (centre.x, centre.y, radius - 1.5f, radius - 1.5f, 0.0f, startAngle, endAngle, true);
-    g.setColour (c.sunken);
+    g.setColour (c.track);
     g.strokePath (track, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
     // Value arc
@@ -79,10 +80,13 @@ void Knob::paint (juce::Graphics& g)
         g.strokePath (arc, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
-    // Body and pointer
+    // Body (white, hairline, a small shadow) and pointer
     auto body = r.reduced (radius * 0.32f);
+    chrome::drawSmallShadow (g, body, body.getWidth() * 0.5f);
     g.setColour (hot ? c.controlHover : c.control);
     g.fillEllipse (body);
+    g.setColour (c.border);
+    g.drawEllipse (body.reduced (0.5f), 1.0f);
 
     const auto pointer = juce::Point<float> (centre.x + std::sin (angle) * body.getWidth() * 0.36f,
                                              centre.y - std::cos (angle) * body.getWidth() * 0.36f);

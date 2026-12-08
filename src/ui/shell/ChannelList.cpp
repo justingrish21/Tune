@@ -4,6 +4,7 @@
 #include "ui/design/Theme.h"
 #include "ui/design/Fonts.h"
 #include "ui/design/Icons.h"
+#include "ui/design/PanelChrome.h"
 #include "ui/panels/PluginWindow.h"
 #include "SampleBrowser.h"
 #include "Mixer.h"
@@ -11,12 +12,13 @@
 
 namespace tune::ui
 {
-static constexpr int rowHeight = 56;
+static constexpr int rowHeight = 52;
 static constexpr int nameWidth = 150;
 static constexpr int minStepWidth = 14, maxStepWidth = 30;
 /// Row width taken by everything left of the steps, plus margins.
-static constexpr int fixedRowWidth = 8 + 4 + 8 + 28 + 28 + 8 + 30 + 4 + 30 + 12 + nameWidth + 8 + 6 + 8 + 28 + 12 + 16;
-static constexpr int headerHeight = 48;
+// margin, tab, LED, pan, volume, route, name, window button, then after the steps the level bar.
+static constexpr int fixedRowWidth = 8 + 4 + 10 + 18 + 8 + 30 + 4 + 30 + 10 + 26 + 10 + nameWidth + 6 + 26 + 10 + 12 + 4 + 12;
+static constexpr int headerHeight = metrics::paneHeaderHeight;
 
 //==============================================================================
 /**
@@ -176,19 +178,17 @@ private:
             if (! g.clipRegionIntersects (cell.getSmallestIntegerContainer()))
                 continue;
 
+            // Daylight: off steps alternate two greys a beat at a time; lit ones wear the channel colour.
             const bool oddBeat = (i / juce::jmax (1, stepsPerBeat)) % 2 == 1;
+            const auto radius = juce::jmin ((float) metrics::stepRadius, cell.getWidth() * 0.4f);
 
-            if (on[(size_t) i])
-                g.setColour (colour);
-            else
-                g.setColour (oddBeat ? c.controlHover : c.control);
-
-            g.fillRoundedRectangle (cell, metrics::radiusSmall);
+            g.setColour (on[(size_t) i] ? colour : oddBeat ? c.stepOffAlt : c.stepOff);
+            g.fillRoundedRectangle (cell, radius);
 
             if (i == playing)
             {
-                g.setColour (on[(size_t) i] ? juce::Colours::white.withAlpha (0.45f) : c.textTertiary.withAlpha (0.45f));
-                g.fillRoundedRectangle (cell, metrics::radiusSmall);
+                g.setColour (on[(size_t) i] ? juce::Colours::white.withAlpha (0.4f) : c.accent.withAlpha (0.22f));
+                g.fillRoundedRectangle (cell, radius);
             }
         }
     }
@@ -197,8 +197,8 @@ private:
     {
         const auto& c = colours();
         auto area = getLocalBounds().toFloat().reduced (1.0f, 4.0f);
-        g.setColour (c.control);
-        g.fillRoundedRectangle (area, metrics::radiusSmall);
+        g.setColour (c.stepOff);
+        g.fillRoundedRectangle (area, (float) metrics::stepRadius);
 
         // Bar lines.
         const auto barBeats = lengthBeats / juce::jmax (1.0, (double) on.size() / juce::jmax (1, stepsPerBar));
@@ -237,7 +237,27 @@ private:
         }
     }
 
-    float cellWidth() const     { return on.empty() ? 0.0f : (float) getWidth() / (float) on.size(); }
+    // Steps are grouped by beat: a 2 px gap between steps, 6 px between beats, 10 px between bars.
+    static constexpr float stepGap = 2.0f, beatGap = 6.0f, barGap = 10.0f;
+
+    /// Where step i starts, and how wide each step is.
+    float stepX (int i, float unit) const
+    {
+        const int perBeat = juce::jmax (1, stepsPerBeat), perBar = juce::jmax (1, stepsPerBar);
+        const int beatsBefore = i / perBeat, barsBefore = i / perBar;
+        return (float) i * unit + (float) beatsBefore * (beatGap - stepGap) + (float) barsBefore * (barGap - beatGap);
+    }
+
+    float unitWidth() const
+    {
+        if (on.empty())
+            return 0.0f;
+
+        const int n = (int) on.size();
+        const auto extra = stepX (n, 0.0f) - (float) ((n % juce::jmax (1, stepsPerBeat)) == 0 ? (beatGap - stepGap) : 0.0f)
+                         - (float) ((n % juce::jmax (1, stepsPerBar)) == 0 ? (barGap - beatGap) : 0.0f);
+        return juce::jmax (1.0f, ((float) getWidth() - extra) / (float) n);
+    }
 
     juce::Rectangle<int> cellBounds (int step) const
     {
@@ -247,18 +267,25 @@ private:
         if (! showSteps)
             return getLocalBounds();
 
-        const auto w = cellWidth();
-        // A wider gap at each bar line, so bars read at a glance.
-        const auto gapLeft = (step % juce::jmax (1, stepsPerBar) == 0 && step > 0) ? 3.0f : 1.0f;
-        return juce::Rectangle<float> (w * (float) step + gapLeft, 4.0f, w - gapLeft - 1.0f, (float) getHeight() - 8.0f)
+        const auto unit = unitWidth();
+        return juce::Rectangle<float> (stepX (step, unit), 5.0f, juce::jmax (2.0f, unit - stepGap), (float) getHeight() - 10.0f)
                    .getSmallestIntegerContainer();
     }
 
     int stepAt (int x) const
     {
-        const auto w = cellWidth();
-        const auto step = w > 0.0f ? (int) ((float) x / w) : -1;
-        return juce::isPositiveAndBelow (step, (int) on.size()) ? step : -1;
+        const auto unit = unitWidth();
+
+        if (unit <= 0.0f)
+            return -1;
+
+        // The step under x, or the nearest one before it (x in a gap counts for the step it follows).
+        int found = -1;
+
+        for (int i = 0; i < (int) on.size() && stepX (i, unit) <= (float) x; ++i)
+            found = i;
+
+        return found;
     }
 
     void set (int step)
@@ -294,14 +321,15 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto& c = colours();
+        // A recessed pill with the number in mono and a hairline of the insert's colour under it.
         auto r = getLocalBounds().toFloat().reduced (0.5f);
         g.setColour (isMouseOver() ? c.controlHover : c.sunken);
-        g.fillRoundedRectangle (r, metrics::radiusSmall);
+        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
         g.setColour (colour.withAlpha (0.9f));
-        g.fillRoundedRectangle (r.removeFromBottom (2.0f).reduced (4.0f, 0.0f), 1.0f);
+        g.fillRoundedRectangle (r.removeFromBottom (2.0f).reduced (7.0f, 0.0f), 1.0f);
         g.setColour (c.textSecondary);
-        g.setFont (fonts::semibold (fonts::caption));
-        g.drawText (text, getLocalBounds(), juce::Justification::centred, false);
+        g.setFont (fonts::monoMedium (fonts::caption));
+        g.drawText (text, getLocalBounds().translated (0, -1), juce::Justification::centred, false);
     }
 
     void mouseEnter (const juce::MouseEvent&) override  { repaint(); }
@@ -314,20 +342,74 @@ private:
 };
 
 //==============================================================================
+/** FL's mute LED: lit (green) while the channel plays. Click mutes; right-click solos (a
+    ring in the accent colour shows it). */
+class MuteLed  : public juce::Component,
+                 public juce::SettableTooltipClient
+{
+public:
+    std::function<void()> onMute, onSolo;
+
+    MuteLed()
+    {
+        setTooltip ("Mute (Alt+M); right-click to solo (Alt+S)");
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        setRepaintsOnMouseActivity (true);
+    }
+
+    void setState (bool isMuted, bool isSolo)
+    {
+        if (isMuted != muted || isSolo != solo)
+        {
+            muted = isMuted;
+            solo = isSolo;
+            repaint();
+        }
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& c = colours();
+        auto r = getLocalBounds().toFloat().withSizeKeepingCentre (12.0f, 12.0f);
+
+        if (solo)
+        {
+            g.setColour (c.accent);
+            g.drawEllipse (r.expanded (2.5f), 1.5f);
+        }
+
+        g.setColour (muted ? c.track : c.meterLow);
+        g.fillEllipse (r);
+        g.setColour (muted ? c.border : c.meterLow.darker (0.25f));
+        g.drawEllipse (r.reduced (0.5f), 1.0f);
+
+        if (isMouseOver())
+        {
+            g.setColour (c.textPrimary.withAlpha (0.08f));
+            g.fillEllipse (r.expanded (5.0f));
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu()) { if (onSolo) onSolo(); }
+        else                      { if (onMute) onMute(); }
+    }
+
+private:
+    bool muted = false, solo = false;
+};
+
+//==============================================================================
 class ChannelList::Row  : public juce::Component
 {
 public:
     Row (ChannelList& o, te::AudioTrack& t)
         : owner (o), track (&t), audio (Project::isAudioTrack (t)), steps (o.session, o.actions, t)
     {
-        muteButton.setClickingTogglesState (false);
-        muteButton.setOnColour (colours().warning);
-        muteButton.onClick = [this] { track->setMute (! track->isMuted (false)); refresh(); };
-        addAndMakeVisible (muteButton);
-
-        soloButton.setOnColour (colours().accent);
-        soloButton.onClick = [this] { track->setSolo (! track->isSolo (false)); refresh(); };
-        addAndMakeVisible (soloButton);
+        mute.onMute = [this] { select(); track->setMute (! track->isMuted (false)); refresh(); };
+        mute.onSolo = [this] { select(); track->setSolo (! track->isSolo (false)); refresh(); };
+        addAndMakeVisible (mute);
 
         nameLabel.setFont (fonts::semibold (fonts::body));
         nameLabel.setEditable (false, true, false);
@@ -435,10 +517,7 @@ public:
 
     void refresh()
     {
-        const bool muted = track->isMuted (false);
-        muteButton.setToggleState (muted, juce::dontSendNotification);
-        muteButton.setIcon (muted ? "volume-x" : "volume-2");
-        soloButton.setToggleState (track->isSolo (false), juce::dontSendNotification);
+        mute.setState (track->isMuted (false), track->isSolo (false));
 
         if (! nameLabel.isBeingEdited() && nameLabel.getText() != track->getName())
             nameLabel.setText (track->getName(), juce::dontSendNotification);
@@ -526,18 +605,16 @@ public:
         auto r = getLocalBounds().toFloat().reduced (metrics::s, 2.0f);
         const bool selected = isSelected();
 
-        g.setColour (selected ? c.accentSubtle : isMouseOver (true) ? c.controlHover.withAlpha (0.45f) : c.surface);
-        g.fillRoundedRectangle (r, metrics::radius);
-
-        if (selected)
+        // The selected row wears the blue tint; hovering a light grey.
+        if (selected || isMouseOver (true))
         {
-            g.setColour (c.accent.withAlpha (0.6f));
-            g.drawRoundedRectangle (r.reduced (0.5f), metrics::radius, 1.0f);
+            g.setColour (selected ? c.accentSubtle : c.controlHover.withAlpha (0.7f));
+            g.fillRoundedRectangle (r, (float) metrics::wellRadius);
         }
 
         // Colour tab
         g.setColour (colour);
-        g.fillRoundedRectangle (r.removeFromLeft (4.0f).reduced (0.0f, 8.0f), 2.0f);
+        g.fillRoundedRectangle (r.removeFromLeft (4.0f).reduced (0.0f, 9.0f).translated (4.0f, 0.0f), 2.0f);
 
         g.setColour (instrumentMissing ? c.danger : c.textSecondary);
         g.setFont (fonts::regular (fonts::caption));
@@ -546,31 +623,35 @@ public:
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (metrics::s, 2).withTrimmedLeft (4 + metrics::s).withTrimmedRight (metrics::s);
+        auto r = getLocalBounds().reduced (metrics::s, 2).withTrimmedLeft (4 + 10).withTrimmedRight (metrics::m);
         const int cy = r.getCentreY();
 
-        // FL's channel rack order: mute/solo, pan and volume, name, then the steps.
-        muteButton.setBounds (r.removeFromLeft (28).withSizeKeepingCentre (28, 28));
-        soloButton.setBounds (r.removeFromLeft (28).withSizeKeepingCentre (28, 28));
-        r.removeFromLeft (metrics::s);
+        // Daylight's rack row: mute LED, pan and volume, the route number, the name, the
+        // instrument button, the steps; a thin level bar at the right end.
+        mute.setBounds (r.removeFromLeft (18).withSizeKeepingCentre (18, 18));
+        r.removeFromLeft (8);
         pan.setBounds (r.removeFromLeft (30).withSizeKeepingCentre (30, 30));
-        r.removeFromLeft (metrics::xs);
+        r.removeFromLeft (4);
         volume.setBounds (r.removeFromLeft (30).withSizeKeepingCentre (30, 30));
-        r.removeFromLeft (metrics::s);
-        route.setBounds (r.removeFromLeft (24).withSizeKeepingCentre (24, 20));
-        r.removeFromLeft (metrics::m);
+        r.removeFromLeft (10);
+        route.setBounds (r.removeFromLeft (26).withSizeKeepingCentre (26, 20));
+        r.removeFromLeft (10);
 
         auto nameArea = r.removeFromLeft (nameWidth);
         nameLabel.setBounds (nameArea.withHeight (20).withY (cy - 19).translated (-3, 0));
         detailArea = nameArea.withY (cy + 2).withHeight (16);
-        r.removeFromLeft (metrics::s);
-        meter.setBounds (r.removeFromLeft (6).reduced (0, 10));
-        r.removeFromLeft (metrics::s);
-        (audio ? static_cast<juce::Component&> (armButton) : windowButton).setBounds (r.removeFromLeft (28).withSizeKeepingCentre (28, 28));
-        r.removeFromLeft (metrics::m);
+        r.removeFromLeft (6);
+        (audio ? static_cast<juce::Component&> (armButton) : windowButton).setBounds (r.removeFromLeft (26).withSizeKeepingCentre (26, 26));
+        r.removeFromLeft (10);
+
+        meter.setBounds (r.removeFromRight (4).reduced (0, 12));
+        r.removeFromRight (12);
 
         const auto numSteps = juce::jmax (1, owner.session.project().getPatternSteps());
         steps.setBounds (r.withWidth (juce::jmin (r.getWidth(), numSteps * maxStepWidth)));
+
+        // The level bar sits right after the steps (where they would end, on an audio row).
+        meter.setBounds (meter.getBounds().withX (juce::jmin (meter.getX(), steps.getRight() + 12)));
     }
 
     void mouseEnter (const juce::MouseEvent&) override  { repaint(); }
@@ -656,13 +737,12 @@ private:
     ChannelList& owner;
     te::AudioTrack::Ptr track;
     const bool audio;
-    IconButton muteButton { "volume-2", "Mute (Alt+M)" };
-    IconButton soloButton { "headphones", "Solo (Alt+S)" };
+    MuteLed mute;
     RouteBox route;
     IconButton windowButton { "app-window", "Show the instrument's window (Return)" };
     IconButton armButton { "mic", "Arm for recording: Record (Alt+R) records into this track" };
     juce::Label nameLabel;
-    LevelMeter meter { true };
+    LevelMeter meter { true, true };   // one thin bar
     Knob volume;
     StepStrip steps;
     Knob pan;
@@ -842,14 +922,9 @@ public:
         auto r = getLocalBounds().toFloat();
         const bool filtered = owner.session.project().getShownChannelGroup() != 0;
 
-        g.setColour (isMouseOver() ? c.controlHover : c.control);
-        g.fillRoundedRectangle (r, metrics::radius);
-
-        if (filtered)
-        {
-            g.setColour (c.accent.withAlpha (0.7f));
-            g.drawRoundedRectangle (r.reduced (0.5f), metrics::radius, 1.0f);
-        }
+        // A chip (pill): the blue tint and outline while a group is shown.
+        chrome::fillPill (g, r, filtered ? c.panel.overlaidWith (c.accentSubtle) : isMouseOver() ? c.controlHover : c.control,
+                          filtered ? c.accent.withAlpha (0.6f) : c.border);
 
         auto content = r.reduced (10.0f, 0.0f);
         icons::draw (g, "chevron-down", content.removeFromRight (12.0f).withSizeKeepingCentre (12.0f, 12.0f), c.textSecondary);
@@ -1058,20 +1133,10 @@ bool ChannelList::keyPressed (const juce::KeyPress& key)
 void ChannelList::paint (juce::Graphics& g)
 {
     const auto& c = colours();
-    g.fillAll (c.window);
+    g.fillAll (c.panel);
 
-    auto header = getLocalBounds().removeFromTop (headerHeight).reduced (metrics::l, 0);
-    g.setColour (c.textPrimary);
-    g.setFont (fonts::semibold (fonts::title));
-    g.drawText ("Channel Rack", header, juce::Justification::centredLeft, false);
-
-    if (! rows.isEmpty())
-    {
-        g.setColour (c.textTertiary);
-        g.setFont (fonts::regular (fonts::body));
-        const auto w = juce::GlyphArrangement::getStringWidth (fonts::semibold (fonts::title), "Channel Rack");
-        g.drawText (juce::String (rows.size()), header.withTrimmedLeft ((int) w + metrics::s), juce::Justification::centredLeft, false);
-    }
+    chrome::drawPaneTitle (g, getLocalBounds().removeFromTop (headerHeight).reduced (metrics::l, 0), "Channel Rack",
+                           rows.isEmpty() ? juce::String() : juce::String (rows.size()));
 
     if (rows.isEmpty() && session.project().getShownChannelGroup() != 0)
     {
@@ -1114,15 +1179,13 @@ void ChannelList::resized()
 
 void ChannelList::layoutHeader()
 {
-    // Title and count, the group picker; Add Instrument and full screen on the right.
+    // Title and count, then the tools (group picker, Add Instrument); full screen at the right.
     auto header = getLocalBounds().removeFromTop (headerHeight).reduced (metrics::l, 0);
-    addButton.setBounds (header.removeFromRight (addButton.getIdealWidth (30)).withSizeKeepingCentre (addButton.getIdealWidth (30), 30));
-    header.removeFromRight (metrics::s);
     fullScreenButton.setBounds (header.removeFromRight (28).withSizeKeepingCentre (28, 26));
+    header.removeFromRight (metrics::s);
+    addButton.setBounds (header.removeFromRight (addButton.getIdealWidth (28)).withSizeKeepingCentre (addButton.getIdealWidth (28), 28));
 
-    const auto title = juce::GlyphArrangement::getStringWidth (fonts::semibold (fonts::title), "Channel Rack")
-                     + juce::GlyphArrangement::getStringWidth (fonts::regular (fonts::body), "000");
-    header.removeFromLeft ((int) title + metrics::s + metrics::m);
+    header.removeFromLeft (chrome::paneTitleWidth ("Channel Rack", "000") + metrics::m);
     const auto w = juce::jmin (groupPicker->getIdealWidth(), juce::jmax (0, header.getWidth() - metrics::m));
     groupPicker->setBounds (header.removeFromLeft (w).withSizeKeepingCentre (w, 26));
     groupNameEditor.setBounds (groupPicker->getBounds().withWidth (juce::jmax (160, w)));

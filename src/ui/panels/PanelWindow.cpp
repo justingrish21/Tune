@@ -5,7 +5,7 @@ namespace tune::ui
 {
 PanelWindow::PanelWindow (const juce::String& title, std::unique_ptr<juce::Component> content,
                           juce::PropertiesFile& s, const juce::String& settingsKey, juce::Point<int> defaultSize)
-    : juce::DocumentWindow (title, colours().window, juce::DocumentWindow::closeButton),
+    : juce::DocumentWindow (title, colours().panel, juce::DocumentWindow::closeButton),
       settings (s), key (settingsKey)
 {
     setUsingNativeTitleBar (true);
@@ -46,7 +46,7 @@ bool PanelWindow::keyPressed (const juce::KeyPress& k)
 void PanelWindow::lookAndFeelChanged()
 {
     juce::DocumentWindow::lookAndFeelChanged();
-    setBackgroundColour (colours().window);
+    setBackgroundColour (colours().panel);
 }
 
 } // namespace tune::ui

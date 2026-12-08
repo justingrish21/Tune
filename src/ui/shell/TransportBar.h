@@ -4,14 +4,16 @@
 #include "ui/controls/IconButton.h"
 #include "ui/controls/ValueField.h"
 #include "ui/controls/LevelMeter.h"
+#include "ui/controls/SegmentedControl.h"
 #include "PatternSelector.h"
 
 namespace tune::ui
 {
 /**
-    The bar across the top: play/stop, record, position, tempo, time signature, the pattern
-    selector and pattern length, metronome,
-    undo/redo, CPU load, master level, and the panel and appearance toggles.
+    The bar across the top (Daylight): the project name and save state; round play, stop and
+    record; one recessed readout (position, tempo, time signature); the pattern/song switch;
+    the pattern picker and length; loop and metronome; undo/redo, CPU load, master level and
+    the panel and appearance toggles.
     Buttons invoke application commands, so each does exactly what its shortcut does.
 */
 class TransportBar  : public juce::Component,
@@ -39,8 +41,9 @@ private:
     Session& session;
     juce::ApplicationCommandManager& commands;
 
-    IconButton playButton { "play", "Play / Stop", IconButton::Style::filled };
-    IconButton recordButton { "circle", "Record" };
+    IconButton playButton { "play", "Play", IconButton::Style::roundAccent };
+    IconButton stopButton { "square", "Stop", IconButton::Style::round };
+    IconButton recordButton { "circle", "Record", IconButton::Style::round };
     IconButton loopButton { "repeat", "Loop Song" };
     IconButton metronomeButton { "metronome", "Metronome" };
     IconButton undoButton { "undo-2", "Undo" };
@@ -54,13 +57,14 @@ private:
     LevelMeter masterMeter;
     PatternSelector patternSelector;
 
-    /// Pattern or song mode: two segments, like FL's PAT / SONG switch.
-    class ModeSwitch;
-    std::unique_ptr<ModeSwitch> modeSwitch;
+    /// Pattern or song mode, like FL's PAT / SONG switch.
+    SegmentedControl modeSwitch { { "Pattern", "Song" } };
 
-    juce::String positionText, timeText;
+    juce::String positionText, timeText, projectName;
+    bool edited = false;
     float cpu = 0.0f;
-    juce::Rectangle<int> positionArea, cpuArea, bpmCaption, sigCaption, loopCaption, patternCaption, modeCaption, sigSlash;
+    juce::Rectangle<int> projectArea, readoutArea, positionArea, cpuArea, bpmCaption, sigCaption, sigSlash;
+    juce::Rectangle<int> readoutDividers[2];
 
     void attach();
     void refreshFields();

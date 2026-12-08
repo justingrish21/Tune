@@ -6,7 +6,7 @@ namespace tune::ui
 {
 static constexpr double peakHoldSeconds = 1.5;
 
-LevelMeter::LevelMeter (bool isVertical) : vertical (isVertical)
+LevelMeter::LevelMeter (bool isVertical, bool isSingleBar) : vertical (isVertical), singleBar (isSingleBar)
 {
     setInterceptsMouseClicks (false, false);
     setOpaque (false);
@@ -91,8 +91,10 @@ void LevelMeter::tick()
 void LevelMeter::drawBar (juce::Graphics& g, juce::Rectangle<float> r, float db, float peak)
 {
     const auto& c = colours();
-    g.setColour (c.sunken);
-    g.fillRoundedRectangle (r, 1.5f);
+    // Daylight: a rounded #E3E3E8 track, green meter.
+    const auto radius = juce::jmin (r.getWidth(), r.getHeight()) * 0.5f;
+    g.setColour (c.track);
+    g.fillRoundedRectangle (r, radius);
 
     const auto pos = music::meterPosition (db);
     const auto peakPos = music::meterPosition (peak);
@@ -111,7 +113,7 @@ void LevelMeter::drawBar (juce::Graphics& g, juce::Rectangle<float> r, float db,
         g.setGradientFill (grad);
 
         auto lit = vertical ? r.withTop (r.getBottom() - r.getHeight() * pos) : r.withWidth (r.getWidth() * pos);
-        g.fillRoundedRectangle (lit, 1.5f);
+        g.fillRoundedRectangle (lit, radius);
     }
 
     if (peakPos > 0.0f)
@@ -127,7 +129,13 @@ void LevelMeter::drawBar (juce::Graphics& g, juce::Rectangle<float> r, float db,
 void LevelMeter::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
-    const float gap = 1.0f;
+    const float gap = 2.0f;
+
+    if (singleBar)
+    {
+        drawBar (g, r, juce::jmax (levelDb[0], levelDb[1]), juce::jmax (peakDb[0], peakDb[1]));
+        return;
+    }
 
     if (vertical)
     {

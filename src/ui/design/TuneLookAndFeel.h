@@ -29,6 +29,7 @@ public:
     juce::Font getLabelFont (juce::Label&) override;
     void fillTextEditorBackground (juce::Graphics&, int w, int h, juce::TextEditor&) override;
     void drawTextEditorOutline (juce::Graphics&, int w, int h, juce::TextEditor&) override;
+    static float fieldRadius (const juce::TextEditor&);
 
     // Combo boxes and menus
     void drawComboBox (juce::Graphics&, int w, int h, bool down, int bx, int by, int bw, int bh, juce::ComboBox&) override;

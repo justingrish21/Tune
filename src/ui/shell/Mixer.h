@@ -3,12 +3,14 @@
 #include "app/Session.h"
 #include "app/AppActions.h"
 #include "ui/controls/IconButton.h"
+#include "Inspector.h"
 
 namespace tune::ui
 {
 /**
-    The mixer (FL Studio's, Apple-styled): the master and the inserts side by side, each a
-    strip with its name, pan, fader, stereo meter, mute and solo. Channels play into the
+    The mixer (FL Studio's, in Daylight): the master and the inserts side by side, each a
+    strip with its number, pan, meter and fader, mute and solo, name and colour chip. The
+    selected insert's effects and sends sit on the right in a recessed well. Channels play into the
     master or an insert (picked on the channel's row in the rack); inserts play into the
     master and can send to other inserts.
 
@@ -49,7 +51,9 @@ private:
     juce::OwnedArray<Strip> strips;         // the master first, then the inserts
     IconButton addButton { "plus", "Add an insert" };
     IconButton fullScreenButton { "maximize-2", "Full screen mixer (Ctrl+Shift+F9)" };
-    static constexpr int toolColumnWidth = 44;
+    Inspector effectWell;              // the picked insert's effects and sends
+    juce::Viewport effectViewport;
+    juce::Rectangle<int> headerArea, wellArea;
     juce::Array<te::EditItemID> shownInserts;
 
     void attach();

@@ -154,9 +154,9 @@ public:
         crash::install (engine->getSettingsFolder(), JUCE_APPLICATION_VERSION_STRING);
 
         auto& settings = engine->getSettings();
-        ui::Theme::get().setAccent (accentFromName (settings.getValue ("tune.accent", "blue")));
-        ui::Theme::get().setAppearance (settings.getValue ("tune.appearance", "dark") == "light" ? ui::Appearance::light
-                                                                                                  : ui::Appearance::dark);
+        // Daylight (light) is the default; the key changed in 0.9 so everyone starts there once.
+        ui::Theme::get().setAppearance (settings.getValue ("tune.daylight.appearance", "light") == "dark" ? ui::Appearance::dark
+                                                                                                           : ui::Appearance::light);
 
         liveInput = std::make_unique<LiveInput> (*engine);
         session = std::make_unique<Session> (*engine, *liveInput);

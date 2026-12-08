@@ -17,7 +17,9 @@ class Inspector  : public juce::Component,
                    private juce::Timer
 {
 public:
-    Inspector (Session&, AppActions&);
+    /// followsMixer: the mixer's effect well, which always shows the mixer track last picked
+    /// (the insert or the master), on a recessed background; clicking in it selects that track.
+    Inspector (Session&, AppActions&, bool followsMixer = false);
     ~Inspector() override;
 
     /// Height that fits everything; the inspector sits in a viewport so a long chain scrolls.
@@ -27,6 +29,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
 
     class Slot;
     class SendRow;
@@ -35,6 +38,7 @@ private:
     Session& session;
     AppActions& actions;
     te::AudioTrack::Ptr track;      // the channel or insert shown; null for the master or nothing
+    const bool followsMixer;
     bool showingChannel = false, showingMaster = false;
     /// The effect chain shown (null if nothing is).
     te::PluginList* effectList() const;
@@ -60,7 +64,7 @@ private:
     void sessionProjectAboutToChange() override;
     void sessionProjectChanged() override;
     void projectStructureChanged() override     { rebuild(); }
-    void projectSelectionChanged() override     { rebuild(); }
+    void projectSelectionChanged() override;
     void timerCallback() override;
 };
 

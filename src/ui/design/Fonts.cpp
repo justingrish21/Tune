@@ -37,9 +37,14 @@ juce::Typeface::Ptr regularTypeface()   { static auto t = load ("Inter-Regular.t
 juce::Typeface::Ptr mediumTypeface()    { static auto t = load ("Inter-Medium.ttf");   return t; }
 juce::Typeface::Ptr semiboldTypeface()  { static auto t = load ("Inter-SemiBold.ttf"); return t; }
 
+juce::Typeface::Ptr monoTypeface()       { static auto t = load ("JetBrainsMono-Regular.ttf"); return t; }
+juce::Typeface::Ptr monoMediumTypeface() { static auto t = load ("JetBrainsMono-Medium.ttf");  return t; }
+
 juce::Font regular (float h)    { return make (regularTypeface(), h); }
 juce::Font medium (float h)     { return make (mediumTypeface(), h); }
 juce::Font semibold (float h)   { return make (semiboldTypeface(), h); }
+juce::Font mono (float h)       { return make (monoTypeface(), h); }
+juce::Font monoMedium (float h) { return make (monoMediumTypeface(), h); }
 
 float tabularWidth (const juce::String& text, const juce::Font& font)
 {

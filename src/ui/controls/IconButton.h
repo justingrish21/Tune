@@ -15,7 +15,9 @@ public:
     {
         plain,      ///< Icon only; background appears on hover
         filled,     ///< Control-coloured background, like a toolbar button
-        accent      ///< Accent background (primary action / "on" state)
+        accent,     ///< Accent background (primary action / "on" state)
+        round,      ///< A white circle with a hairline border (transport buttons)
+        roundAccent ///< A solid accent circle with a white icon (Play)
     };
 
     IconButton (const juce::String& iconName, const juce::String& tooltip, Style = Style::plain);
@@ -26,6 +28,8 @@ public:
 
     /// Colour for the icon when the toggle is on (defaults to the accent).
     void setOnColour (std::optional<juce::Colour> c)   { onColour = c; repaint(); }
+    /// Colour for the icon whatever the state (the record button's red).
+    void setIconColour (std::optional<juce::Colour> c) { iconColour = c; repaint(); }
 
     /// Width that fits the icon and label at the given height.
     int getIdealWidth (int height) const;
@@ -35,7 +39,7 @@ public:
 private:
     juce::String icon, label;
     Style style;
-    std::optional<juce::Colour> onColour;
+    std::optional<juce::Colour> onColour, iconColour;
 };
 
 } // namespace tune::ui

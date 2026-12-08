@@ -2,11 +2,12 @@
 
 #include "PluginBrowser.h"
 #include "SampleBrowser.h"
+#include "ui/controls/SegmentedControl.h"
 
 namespace tune::ui
 {
 /**
-    The browser on the left: Plugins and Samples, switched by the tabs in its header.
+    The browser on the left: Plugins and Samples, switched by the segmented control in its header.
     The tab last shown is remembered.
 */
 class BrowserPanel  : public juce::Component
@@ -31,7 +32,7 @@ private:
     juce::PropertiesFile& settings;
     PluginBrowser plugins;
     SampleBrowser samples;
-    juce::TextButton pluginsTab { "Plugins" }, samplesTab { "Samples" };
+    SegmentedControl tabs { { "Samples", "Plugins" } };
     Tab tab = Tab::plugins;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BrowserPanel)

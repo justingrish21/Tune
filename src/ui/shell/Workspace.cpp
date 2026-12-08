@@ -1,12 +1,13 @@
 #include "Workspace.h"
 #include "ui/design/Theme.h"
 #include "ui/design/Fonts.h"
+#include "ui/design/PanelChrome.h"
 
 namespace tune::ui
 {
 namespace
 {
-    constexpr int dividerSize = 6;
+    constexpr int dividerSize = metrics::panelGap;   // the gap between floating panels
     constexpr int minPaneHeight = 90;
 }
 
@@ -26,10 +27,12 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const auto& c = colours();
-        g.fillAll (c.window);
-        g.setColour (isMouseOverOrDragging() ? c.accent.withAlpha (0.7f) : c.separator);
-        g.fillRect (0, getHeight() / 2, getWidth(), 1);
+        // The gap between two panels; a short grip shows while the mouse is on it.
+        if (isMouseOverOrDragging())
+        {
+            g.setColour (colours().accent.withAlpha (0.7f));
+            g.fillRoundedRectangle (getLocalBounds().toFloat().withSizeKeepingCentre (36.0f, 3.0f), 1.5f);
+        }
     }
 
     void mouseDown (const juce::MouseEvent&) override
@@ -162,6 +165,8 @@ void Workspace::addPane (juce::Component& c, const juce::String& key, const juce
     p.weight = juce::jlimit (0.05, 20.0, settings.getDoubleValue ("tune.pane." + key + ".weight", defaultWeight));
     p.detached = settings.getBoolValue ("tune.pane." + key + ".detached", false);
     addChildComponent (c);
+    p.frame = std::make_unique<PanelFrame>();
+    addChildComponent (*p.frame);
     layout();
 }
 
@@ -319,10 +324,25 @@ void Workspace::layout()
         if (! p.detached)
             p.component->setVisible (p.shown && (maximised == nullptr || p.component == maximised));
 
+    // Frames follow their panels once these are laid out (and hide with them).
+    struct Frames
+    {
+        std::list<Pane>& panes;
+        ~Frames()
+        {
+            for (auto& p : panes)
+                if (p.frame != nullptr)
+                    p.frame->track (*p.component);
+        }
+    } frames { panes };
+
+    repaint();   // the shadows under the panels move with them
+
     if (shown.empty())
         return;
 
-    auto r = getLocalBounds();
+    // Floating panels: a gap all round and between them.
+    auto r = getLocalBounds().reduced (metrics::panelGap);
     const auto available = juce::jmax (0, r.getHeight() - dividerSize * ((int) shown.size() - 1));
     double totalWeight = 0.0;
 
@@ -381,6 +401,10 @@ void Workspace::paint (juce::Graphics& g)
 {
     const auto& c = colours();
     g.fillAll (c.window);
+
+    for (auto& p : panes)
+        if (p.component->isVisible() && p.component->getParentComponent() == this)
+            chrome::drawPanelShadow (g, p.component->getBounds());
 
     if (shownPanes().empty())
     {

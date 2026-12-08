@@ -35,6 +35,8 @@ public:
     void reindex();
     bool isIndexing() const;
     int getNumIndexedFiles() const                    { return (int) index.size(); }
+    /// How many samples the index has in a folder and its subfolders (counted once per index).
+    int getFileCount (const juce::File& folder) const;
     /// Waits for indexing to finish (tests). Returns false on timeout.
     bool waitForIndex (int timeoutMs);
 
@@ -70,6 +72,7 @@ private:
     juce::PropertiesFile& settings;
     juce::Array<juce::File> folders, favourites;
     std::vector<Entry> index;
+    mutable std::map<juce::String, int> folderCounts;   // cleared when the index changes
     juce::ListenerList<Listener> listeners;
 
     std::unique_ptr<Indexer> indexer;

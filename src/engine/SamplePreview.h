@@ -23,6 +23,9 @@ public:
 
     bool isPlaying() const;
     juce::File getFile() const          { return isPlaying() ? file : juce::File(); }
+    /// How far through the file the preview is (0 to 1), and how long the file plays for.
+    double getProgress() const;
+    double getLengthSeconds() const     { return length; }
 
     /// Called when playback starts or stops (on the message thread).
     std::function<void()> onStateChanged;

@@ -55,7 +55,7 @@ void TuneLookAndFeel::applyTheme()
     setColour (TextEditor::textColourId, c.textPrimary);
     setColour (TextEditor::highlightColourId, c.accentSubtle);
     setColour (TextEditor::highlightedTextColourId, c.textPrimary);
-    setColour (TextEditor::outlineColourId, c.border);
+    setColour (TextEditor::outlineColourId, c.border);   // the default: drawn as no outline (a well)
     setColour (TextEditor::focusedOutlineColourId, c.accent);
     setColour (CaretComponent::caretColourId, c.accent);
 
@@ -135,8 +135,10 @@ juce::Typeface::Ptr TuneLookAndFeel::getTypefaceForFont (const juce::Font& f)
 void TuneLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&,
                                             bool highlighted, bool down)
 {
+    // Daylight: every button is a pill; plain ones white with a hairline, primary ones blue.
     const auto& c = ui::colours();
     auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+    const auto radius = r.getHeight() * 0.5f;
     const bool on = b.getToggleState() || b.getProperties()["primary"];
 
     auto fill = on ? (down ? c.accent.darker (0.1f) : highlighted ? c.accentHover : c.accent)
@@ -146,18 +148,18 @@ void TuneLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, 
         fill = fill.withMultipliedAlpha (0.5f);
 
     g.setColour (fill);
-    g.fillRoundedRectangle (r, metrics::radius);
+    g.fillRoundedRectangle (r, radius);
 
     if (! on)
     {
         g.setColour (c.border);
-        g.drawRoundedRectangle (r, metrics::radius, 1.0f);
+        g.drawRoundedRectangle (r, radius, 1.0f);
     }
 
     if (b.hasKeyboardFocus (false) && b.getWantsKeyboardFocus())
     {
         g.setColour (c.accent.withAlpha (0.6f));
-        g.drawRoundedRectangle (r.expanded (0.5f), metrics::radius + 1.0f, 2.0f);
+        g.drawRoundedRectangle (r.expanded (0.5f), radius + 1.0f, 2.0f);
     }
 }
 
@@ -229,7 +231,13 @@ juce::Font TuneLookAndFeel::getLabelFont (juce::Label& l)
 void TuneLookAndFeel::fillTextEditorBackground (juce::Graphics& g, int w, int h, juce::TextEditor& e)
 {
     g.setColour (e.findColour (juce::TextEditor::backgroundColourId));
-    g.fillRoundedRectangle (juce::Rectangle<float> ((float) w, (float) h), metrics::radius);
+    g.fillRoundedRectangle (juce::Rectangle<float> ((float) w, (float) h), fieldRadius (e));
+}
+
+float TuneLookAndFeel::fieldRadius (const juce::TextEditor& e)
+{
+    // Single-line fields are pills; multi-line ones recessed wells.
+    return e.isMultiLine() ? metrics::wellRadius : (float) e.getHeight() * 0.5f;
 }
 
 void TuneLookAndFeel::drawTextEditorOutline (juce::Graphics& g, int w, int h, juce::TextEditor& e)
@@ -238,16 +246,23 @@ void TuneLookAndFeel::drawTextEditorOutline (juce::Graphics& g, int w, int h, ju
         return;
 
     auto r = juce::Rectangle<float> ((float) w, (float) h).reduced (0.5f);
+    const auto radius = fieldRadius (e);
 
     if (e.hasKeyboardFocus (true) && ! e.isReadOnly())
     {
         g.setColour (e.findColour (juce::TextEditor::focusedOutlineColourId));
-        g.drawRoundedRectangle (r.reduced (0.5f), metrics::radius, 2.0f);
+        g.drawRoundedRectangle (r.reduced (0.5f), radius - 1.0f, 2.0f);
     }
     else
     {
-        g.setColour (e.findColour (juce::TextEditor::outlineColourId));
-        g.drawRoundedRectangle (r, metrics::radius, 1.0f);
+        // Wells have no outline in Daylight; a field that asks for one gets a hairline.
+        const auto outline = e.findColour (juce::TextEditor::outlineColourId);
+
+        if (! outline.isTransparent() && outline != ui::colours().border)
+        {
+            g.setColour (outline);
+            g.drawRoundedRectangle (r, radius, 1.0f);
+        }
     }
 }
 
@@ -256,11 +271,12 @@ void TuneLookAndFeel::drawComboBox (juce::Graphics& g, int w, int h, bool, int, 
 {
     const auto& c = ui::colours();
     auto r = juce::Rectangle<float> ((float) w, (float) h).reduced (0.5f);
+    const auto radius = r.getHeight() * 0.5f;   // a pill
 
     g.setColour (box.isMouseOver (true) ? c.controlHover : c.control);
-    g.fillRoundedRectangle (r, metrics::radius);
+    g.fillRoundedRectangle (r, radius);
     g.setColour (box.hasKeyboardFocus (true) ? c.accent : c.border);
-    g.drawRoundedRectangle (r, metrics::radius, 1.0f);
+    g.drawRoundedRectangle (r, radius, 1.0f);
 
     icons::draw (g, "chevron-down", r.removeFromRight ((float) h).reduced ((float) h * 0.3f),
                  c.textSecondary.withMultipliedAlpha (box.isEnabled() ? 1.0f : 0.45f));
@@ -273,7 +289,7 @@ juce::Font TuneLookAndFeel::getComboBoxFont (juce::ComboBox&)
 
 void TuneLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
 {
-    label.setBounds (metrics::s, 1, box.getWidth() - box.getHeight() - metrics::s, box.getHeight() - 2);
+    label.setBounds (metrics::m, 1, box.getWidth() - box.getHeight() - metrics::m, box.getHeight() - 2);
     label.setFont (getComboBoxFont (box));
 }
 
@@ -346,7 +362,7 @@ juce::Font TuneLookAndFeel::getPopupMenuFont()
 void TuneLookAndFeel::drawMenuBarBackground (juce::Graphics& g, int w, int h, bool, juce::MenuBarComponent&)
 {
     const auto& c = ui::colours();
-    g.fillAll (c.panel);
+    g.fillAll (c.bar);
     g.setColour (c.separator);
     g.fillRect (0, h - 1, w, 1);
 }
@@ -425,7 +441,7 @@ void TuneLookAndFeel::drawProgressBar (juce::Graphics& g, juce::ProgressBar&, in
 void TuneLookAndFeel::drawTableHeaderBackground (juce::Graphics& g, juce::TableHeaderComponent& header)
 {
     const auto& c = ui::colours();
-    g.fillAll (c.panel);
+    g.fillAll (c.surface);
     g.setColour (c.separator);
     g.fillRect (0, header.getHeight() - 1, header.getWidth(), 1);
 }
@@ -461,9 +477,9 @@ void TuneLookAndFeel::drawTooltip (juce::Graphics& g, const juce::String& text, 
     auto r = juce::Rectangle<float> ((float) w, (float) h);
 
     g.setColour (c.raised);
-    g.fillRoundedRectangle (r, metrics::radius);
+    g.fillRoundedRectangle (r, metrics::wellRadius);
     g.setColour (c.border);
-    g.drawRoundedRectangle (r.reduced (0.5f), metrics::radius, 1.0f);
+    g.drawRoundedRectangle (r.reduced (0.5f), metrics::wellRadius, 1.0f);
 
     g.setColour (c.textPrimary);
     g.setFont (fonts::regular (12.0f));

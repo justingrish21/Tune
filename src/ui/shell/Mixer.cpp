@@ -6,6 +6,7 @@
 #include "ui/controls/LevelMeter.h"
 #include "ui/design/Theme.h"
 #include "ui/design/Fonts.h"
+#include "ui/design/PanelChrome.h"
 
 namespace tune::ui
 {
@@ -259,67 +260,83 @@ public:
         const auto& c = colours();
         auto r = getLocalBounds().toFloat();
         const bool selected = isSelected();
+        constexpr float radius = 12.0f;
 
-        g.setColour (selected ? c.accentSubtle : isMouseOver (true) ? c.controlHover.withAlpha (0.45f) : c.surface);
-        g.fillRoundedRectangle (r, metrics::radius);
+        // The selected insert wears the blue tint; the one the selected channel plays into an outline.
+        if (selected || isMouseOver (true))
+        {
+            g.setColour (selected ? c.accentSubtle : c.controlHover.withAlpha (0.6f));
+            g.fillRoundedRectangle (r, radius);
+        }
 
         if (selected || isSelectedChannelsOutput())
         {
-            g.setColour (c.accent.withAlpha (selected ? 0.6f : 0.35f));
-            g.drawRoundedRectangle (r.reduced (0.5f), metrics::radius, 1.0f);
+            g.setColour (c.accent.withAlpha (selected ? 0.5f : 0.35f));
+            g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
         }
 
-        // Colour tab along the top.
-        g.setColour (colour);
-        const auto tab = r.removeFromTop (4.0f).reduced (metrics::m, 0.0f).translated (0.0f, 4.0f);
-        g.fillRoundedRectangle (tab, 2.0f);
+        // The number, recessed.
+        const auto numberFont = fonts::monoMedium (fonts::caption);
+        const auto numberWidth = juce::jmax (26.0f, juce::GlyphArrangement::getStringWidth (numberFont, number) + 14.0f);
+        const auto pill = numberArea.toFloat().withSizeKeepingCentre (numberWidth, (float) numberArea.getHeight());
+        chrome::fillWell (g, pill, pill.getHeight() * 0.5f);
+        g.setColour (c.textSecondary);
+        g.setFont (numberFont);
+        g.drawText (number, pill, juce::Justification::centred, false);
 
-        // Under it, a chip for each channel routed here, in the channel's colour.
+        // The level in dB, in mono.
+        g.setColour (c.textSecondary);
+        fonts::drawTabular (g, music::formatDb (volumeDb), fonts::mono (fonts::caption), dbArea.toFloat(), juce::Justification::centred);
+
+        // The colour chip, and under it a dot for each channel routed here in its colour.
+        auto chip = chipArea.toFloat();
+        g.setColour (colour);
+        g.fillRoundedRectangle (chip.removeFromTop (6.0f), 3.0f);
+
         if (! routedColours.isEmpty())
         {
-            const auto chip = juce::jmin (10.0f, (tab.getWidth() - 2.0f * (float) (routedColours.size() - 1)) / (float) routedColours.size());
+            chip.removeFromTop (3.0f);
+            const auto dot = 5.0f, gap = 2.0f;
+            const auto count = juce::jmin (routedColours.size(), (int) ((chip.getWidth() + gap) / (dot + gap)));
+            auto x = chip.getCentreX() - ((float) count * (dot + gap) - gap) * 0.5f;
 
-            for (int i = 0; i < routedColours.size(); ++i)
+            for (int i = 0; i < count; ++i, x += dot + gap)
             {
                 g.setColour (routedColours[i]);
-                g.fillRoundedRectangle (tab.getX() + (float) i * (chip + 2.0f), tab.getBottom() + 2.0f, chip, 3.0f, 1.0f);
+                g.fillEllipse (x, chip.getY(), dot, dot);
             }
         }
-
-        g.setColour (c.textTertiary);
-        g.setFont (fonts::semibold (fonts::caption));
-        g.drawText (number, numberArea, juce::Justification::centred, false);
-
-        g.setColour (c.textSecondary);
-        g.setFont (fonts::regular (fonts::caption));
-        g.drawText (music::formatDb (volumeDb), dbArea, juce::Justification::centred, false);
     }
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (metrics::xs, 0);
-        r.removeFromTop (10);
-        numberArea = r.removeFromTop (16);
-        nameLabel.setBounds (r.removeFromTop (20));
-        r.removeFromTop (metrics::xs);
-        pan.setBounds (r.removeFromTop (32).withSizeKeepingCentre (32, 32));
+        // Top to bottom: number, pan, meter and fader, level, mute and solo, name, colour chip.
+        auto r = getLocalBounds().reduced (metrics::xs, metrics::s);
+        numberArea = r.removeFromTop (20);
+        r.removeFromTop (metrics::s);
+        pan.setBounds (r.removeFromTop (30).withSizeKeepingCentre (30, 30));
         r.removeFromTop (metrics::s);
 
-        auto buttons = r.removeFromBottom (36).withTrimmedBottom (metrics::s);
-        if (insert != nullptr)
-        {
-            auto b = buttons.withSizeKeepingCentre (60, 28);
-            muteButton.setBounds (b.removeFromLeft (30));
-            soloButton.setBounds (b.removeFromLeft (30));
-        }
-
-        dbArea = r.removeFromBottom (18);
+        chipArea = r.removeFromBottom (14).reduced (metrics::s, 0);
+        r.removeFromBottom (metrics::xs);
+        nameLabel.setBounds (r.removeFromBottom (18));
         r.removeFromBottom (metrics::xs);
 
-        auto middle = r.withSizeKeepingCentre (28 + 6 + 10, r.getHeight());
-        fader.setBounds (middle.removeFromLeft (28));
-        middle.removeFromLeft (6);
+        if (insert != nullptr)
+        {
+            auto b = r.removeFromBottom (24).withSizeKeepingCentre (52, 24);
+            muteButton.setBounds (b.removeFromLeft (26));
+            soloButton.setBounds (b.removeFromLeft (26));
+            r.removeFromBottom (metrics::xs);
+        }
+
+        dbArea = r.removeFromBottom (16);
+        r.removeFromBottom (metrics::xs);
+
+        auto middle = r.withSizeKeepingCentre (10 + 8 + 24, r.getHeight());
         meter.setBounds (middle.removeFromLeft (10).reduced (0, 6));
+        middle.removeFromLeft (8);
+        fader.setBounds (middle.removeFromLeft (24));
     }
 
     void mouseDown (const juce::MouseEvent& e) override
@@ -345,7 +362,7 @@ private:
     juce::Label nameLabel;
     IconButton muteButton { "volume-2", "Mute" };
     IconButton soloButton { "headphones", "Solo" };
-    juce::Rectangle<int> numberArea, dbArea;
+    juce::Rectangle<int> numberArea, dbArea, chipArea;
     juce::String number;
     juce::Colour colour;
     juce::Array<juce::Colour> routedColours;
@@ -444,17 +461,22 @@ private:
 };
 
 //==============================================================================
-Mixer::Mixer (Session& s, AppActions& a) : session (s), actions (a)
+Mixer::Mixer (Session& s, AppActions& a) : session (s), actions (a), effectWell (s, a, true)
 {
     setOpaque (true);
     setWantsKeyboardFocus (true);
+
+    effectViewport.setViewedComponent (&effectWell, false);
+    effectViewport.setScrollBarsShown (true, false);
+    effectViewport.setScrollBarThickness (8);
+    addAndMakeVisible (effectViewport);
 
     viewport.setViewedComponent (&content, false);
     viewport.setScrollBarsShown (false, true);
     viewport.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::never);
     addAndMakeVisible (viewport);
 
-    addButton.setStyle (IconButton::Style::filled);
+    addButton.setStyle (IconButton::Style::plain);
     addButton.onClick = [this]
     {
         auto& p = session.project();
@@ -466,7 +488,7 @@ Mixer::Mixer (Session& s, AppActions& a) : session (s), actions (a)
         else
             actions.flash (error);
     };
-    content.addAndMakeVisible (addButton);
+    addAndMakeVisible (addButton);   // a header tool
 
     fullScreenButton.onClick = [this] { if (onFullScreenClicked) onFullScreenClicked(); };
     addAndMakeVisible (fullScreenButton);
@@ -534,7 +556,7 @@ void Mixer::rebuild()
 void Mixer::layoutStrips()
 {
     const int h = viewport.getMaximumVisibleHeight();
-    int x = metrics::s;
+    int x = 0;
 
     for (int i = 0; i < strips.size(); ++i)
     {
@@ -542,8 +564,7 @@ void Mixer::layoutStrips()
         x += stripWidth + (i == 0 ? metrics::l : stripGap);   // the master stands apart
     }
 
-    addButton.setBounds (x + metrics::xs, metrics::s, 36, 36);
-    content.setSize (juce::jmax (viewport.getMaximumVisibleWidth(), x + 36 + metrics::l), h);
+    content.setSize (juce::jmax (viewport.getMaximumVisibleWidth(), x + metrics::s), h);
 }
 
 void Mixer::projectStructureChanged()
@@ -626,16 +647,40 @@ void Mixer::paint (juce::Graphics& g)
     const auto& c = colours();
     g.fillAll (c.panel);
 
-    // The tool column on the right (full screen).
-    g.setColour (c.separator);
-    g.fillRect (viewport.getRight(), 0, 1, getHeight());
+    const auto inserts = session.project().getInserts().size();
+    chrome::drawPaneTitle (g, headerArea.reduced (metrics::l, 0), "Mixer",
+                           inserts == 0 ? juce::String() : juce::String (inserts));
+
+    // The effect well.
+    if (! wellArea.isEmpty())
+        chrome::fillWell (g, wellArea.toFloat());
 }
 
 void Mixer::resized()
 {
     auto r = getLocalBounds();
-    auto tools = r.removeFromRight (toolColumnWidth);
-    fullScreenButton.setBounds (tools.removeFromTop (28 + 2 * metrics::s).withSizeKeepingCentre (28, 26));
+    headerArea = r.removeFromTop (metrics::paneHeaderHeight);
+
+    // Header: title and count, then Add Insert; full screen at the right.
+    auto header = headerArea.reduced (metrics::l, 0);
+    fullScreenButton.setBounds (header.removeFromRight (28).withSizeKeepingCentre (28, 26));
+    header.removeFromLeft (chrome::paneTitleWidth ("Mixer", "00") + metrics::m);
+    addButton.setBounds (header.removeFromLeft (28).withSizeKeepingCentre (28, 26));
+
+    r = r.reduced (metrics::l, 0).withTrimmedBottom (metrics::l);
+
+    // The effect well on the right, when there's room for strips beside it.
+    const int wellWidth = r.getWidth() > 640 ? 260 : 0;
+    wellArea = r.removeFromRight (wellWidth);
+    effectViewport.setVisible (wellWidth > 0);
+
+    if (wellWidth > 0)
+    {
+        r.removeFromRight (metrics::m);
+        effectViewport.setBounds (wellArea.reduced (metrics::xs, metrics::s));
+        effectWell.fitToViewport();
+    }
+
     viewport.setBounds (r);
     layoutStrips();
 }

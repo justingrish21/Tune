@@ -13,7 +13,8 @@ namespace tune::ui
 class LevelMeter  : public juce::Component
 {
 public:
-    explicit LevelMeter (bool vertical = false);
+    /// singleBar: one thin bar showing the louder side (the channel rack rows).
+    explicit LevelMeter (bool vertical = false, bool singleBar = false);
     ~LevelMeter() override;
 
     /// keepAlive holds the plugin that owns the measurer so it can't disappear underneath us.
@@ -26,7 +27,7 @@ public:
     void paint (juce::Graphics&) override;
 
 private:
-    const bool vertical;
+    const bool vertical, singleBar;
     te::LevelMeasurer* measurer = nullptr;
     te::Plugin::Ptr owner;
     te::LevelMeasurer::Client client;

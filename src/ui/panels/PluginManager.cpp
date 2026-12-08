@@ -43,7 +43,7 @@ namespace
 
             if (detail.isNotEmpty())
             {
-                g.setColour (c.textTertiary);
+                g.setColour (c.textSecondary);
                 g.setFont (fonts::regular (fonts::caption));
                 g.drawText (detail, r, juce::Justification::topLeft, true);
             }
@@ -222,7 +222,7 @@ void PluginManager::rebuildFolders()
         auto* l = new juce::Label ({}, "None yet. Add a folder if you keep plugins somewhere else.");
         folderItems.add (l);
         l->setFont (fonts::regular (fonts::body));
-        l->setColour (juce::Label::textColourId, colours().textTertiary);
+        l->setColour (juce::Label::textColourId, colours().textSecondary);
         foldersPage.addAndMakeVisible (l);
     }
 
@@ -311,7 +311,7 @@ void PluginManager::pluginScanStateChanged()
 //==============================================================================
 void PluginManager::paint (juce::Graphics& g)
 {
-    g.fillAll (colours().window);
+    g.fillAll (colours().panel);
 }
 
 void PluginManager::resized()

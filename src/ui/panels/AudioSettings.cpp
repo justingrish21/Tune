@@ -148,7 +148,7 @@ void AudioSettings::rebuildMidiList()
 
 void AudioSettings::paint (juce::Graphics& g)
 {
-    g.fillAll (colours().window);
+    g.fillAll (colours().panel);
 }
 
 void AudioSettings::layoutContent()

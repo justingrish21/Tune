@@ -49,7 +49,7 @@ namespace
             g.setColour (c.separator);
             g.drawVerticalLine (juce::roundToInt (x), r.getY(), r.getBottom());
 
-            g.setColour (c.textTertiary);
+            g.setColour (c.textSecondary);
             g.drawText (hz >= 1000.0f ? juce::String (juce::roundToInt (hz / 1000.0f)) + "k" : juce::String (juce::roundToInt (hz)),
                         juce::Rectangle<float> (x + 3.0f, r.getBottom() - 16.0f, 40.0f, 14.0f), juce::Justification::left, false);
         }
@@ -94,7 +94,7 @@ namespace
         void paint (juce::Graphics& g) override
         {
             const auto& c = colours();
-            g.fillAll (c.window);
+            g.fillAll (c.panel);
 
             auto header = getLocalBounds().reduced (pad, 0).removeFromTop (headerHeight);
             g.setColour (c.textPrimary);
@@ -116,7 +116,7 @@ namespace
                 g.setColour (c.surface);
                 g.fillRoundedRectangle (group.area.toFloat(), metrics::radiusLarge);
 
-                g.setColour (c.textTertiary);
+                g.setColour (c.textSecondary);
                 g.setFont (fonts::semibold (fonts::caption));
                 g.drawText (group.title.toUpperCase(), group.area.reduced (metrics::m, 0).removeFromTop (groupTitleHeight + 6),
                             juce::Justification::bottomLeft, false);
@@ -129,7 +129,7 @@ namespace
                 g.setColour (c.textSecondary);
                 g.setFont (fonts::medium (fonts::caption));
                 g.drawText (control->label, r.removeFromTop (14), juce::Justification::centred, false);
-                g.setColour (c.textTertiary);
+                g.setColour (c.textSecondary);
                 g.setFont (fonts::regular (fonts::caption));
                 g.drawText (control->shownValue, r.removeFromTop (14), juce::Justification::centred, false);
             }
@@ -443,7 +443,7 @@ namespace
             for (size_t i = 0; i < bands.size(); ++i)
             {
                 const auto dot = dotFor (bands[i], r);
-                g.setColour (c.window);
+                g.setColour (c.panel);
                 g.fillEllipse (juce::Rectangle<float> (12.0f, 12.0f).withCentre (dot));
                 g.setColour (c.accent);
                 g.drawEllipse (juce::Rectangle<float> (12.0f, 12.0f).withCentre (dot), 2.0f);
@@ -614,7 +614,7 @@ namespace
             g.setColour (c.accent);
             g.strokePath (curve, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-            g.setColour (c.textTertiary);
+            g.setColour (c.textSecondary);
             g.setFont (fonts::regular (fonts::caption));
             g.drawText ("in", r.removeFromBottom (14).removeFromRight (20), juce::Justification::right, false);
             g.drawDashedLine ({ px (threshold), r.getY(), px (threshold), r.getBottom() }, std::array<float, 2> { 3.0f, 3.0f }.data(), 2);

@@ -310,7 +310,7 @@ void PluginBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, 
 
     if (e.isHeader)
     {
-        g.setColour (c.textTertiary);
+        g.setColour (c.textSecondary);
         g.setFont (fonts::semibold (fonts::caption));
         g.drawText (e.title.toUpperCase(), r.reduced (metrics::s, 0).withTrimmedTop (h / 3), juce::Justification::centredLeft, true);
         return;
@@ -318,12 +318,13 @@ void PluginBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, 
 
     if (selected)
     {
-        g.setColour (list.hasKeyboardFocus (true) || search.hasKeyboardFocus (true) ? c.accent : c.accentSubtle);
+        const bool focused = list.hasKeyboardFocus (true) || search.hasKeyboardFocus (true);
+        g.setColour (c.accentSubtle.withMultipliedAlpha (focused ? 1.4f : 1.0f));
         g.fillRoundedRectangle (r.toFloat().reduced (0.0f, 1.0f), metrics::radius);
     }
 
-    const auto primary = selected && (list.hasKeyboardFocus (true) || search.hasKeyboardFocus (true)) ? c.textOnAccent : c.textPrimary;
-    const auto secondary = primary == c.textOnAccent ? c.textOnAccent.withAlpha (0.75f) : c.textSecondary;
+    const auto primary = c.textPrimary;
+    const auto secondary = c.textSecondary;
     const auto id = PluginCatalog::idOf (e.desc);
     const bool fav = catalog.isFavourite (id);
 

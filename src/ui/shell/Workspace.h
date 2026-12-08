@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/TracktionIncludes.h"
+#include "ui/design/PanelChrome.h"
 #include <list>
 
 namespace tune::ui
@@ -54,7 +55,9 @@ private:
         int minHeight = 0;   // kept when there's room for every pane's minimum
         bool detached = false;
         std::unique_ptr<juce::DocumentWindow> window;
+        std::unique_ptr<PanelFrame> frame;   // rounds the panel's corners while it's in here
     };
+
 
     class Divider;
     class EditorWindow;

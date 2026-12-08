@@ -31,6 +31,8 @@ public:
     int getIdealWidth() const;
 
     void setFontHeight (float h)    { fontHeight = h; repaint(); }
+    /// Inside a readout block: no well of its own, only a hover tint.
+    void setFlat (bool shouldBeFlat) { flat = shouldBeFlat; repaint(); }
 
     /// Re-reads the value (call when the model changes).
     void refresh();
@@ -56,6 +58,7 @@ private:
     bool dragging = false;
     juce::uint32 lastWheelTime = 0;
     float fontHeight = 15.0f;
+    bool flat = false;
     juce::String widestText = "000.00";
     std::unique_ptr<juce::TextEditor> editor;
 

@@ -98,3 +98,20 @@ TEST_CASE ("Time display formatting", "[music][time]")
     CHECK_THAT (secondsPerBar (90.0, 3, 4), WithinAbs (2.0, 1.0e-9));
     CHECK_THAT (secondsPerBar (120.0, 6, 8), WithinAbs (1.5, 1.0e-9));
 }
+
+TEST_CASE ("Sample keys are read from file names", "[music][samples]")
+{
+    CHECK (keyFromFileName ("Loop_120_Am") == "Am");
+    CHECK (keyFromFileName ("Pad F# minor") == "F#m");
+    CHECK (keyFromFileName ("Bass_Cmaj_90") == "C");
+    CHECK (keyFromFileName ("Chords - Ebmin") == "Ebm");
+    CHECK (keyFromFileName ("Bass_C_120") == "C");
+    CHECK (keyFromFileName ("Keys_G#m_140bpm") == "G#m");
+    CHECK (keyFromFileName ("vox_dminor") == "Dm");
+    CHECK (keyFromFileName ("vox d minor 95") == "Dm");
+    CHECK (keyFromFileName ("Melody (Bb Major)") == "Bb");
+    CHECK (keyFromFileName ("Kick A") == "");             // a bare letter without a tempo
+    CHECK (keyFromFileName ("Snare 03") == "");
+    CHECK (keyFromFileName ("Dry Bass Ebony") == "");
+    CHECK (keyFromFileName ("Clap") == "");
+}

@@ -1,6 +1,7 @@
 #include "Fader.h"
 #include "ReadoutBubble.h"
 #include "ui/design/Theme.h"
+#include "ui/design/PanelChrome.h"
 
 namespace tune::ui
 {
@@ -72,7 +73,7 @@ void Fader::paint (juce::Graphics& g)
 
     auto groove = vertical ? t.withSizeKeepingCentre (thickness, t.getHeight())
                            : t.withSizeKeepingCentre (t.getWidth(), thickness);
-    g.setColour (c.sunken);
+    g.setColour (c.track);
     g.fillRoundedRectangle (groove, thickness * 0.5f);
 
     auto filled = vertical ? groove.withTop (groove.getBottom() - groove.getHeight() * shown)
@@ -87,10 +88,16 @@ void Fader::paint (juce::Graphics& g)
         ? juce::Rectangle<float> (capAcross, capLength).withCentre ({ t.getCentreX(), t.getBottom() - t.getHeight() * shown })
         : juce::Rectangle<float> (capLength, capAcross).withCentre ({ t.getX() + t.getWidth() * shown, t.getCentreY() });
 
-    g.setColour (c.shadow);
-    g.fillRoundedRectangle (cap.translated (0.0f, 1.0f), 3.0f);
-    g.setColour (hot ? juce::Colours::white : c.textPrimary.interpolatedWith (c.control, 0.15f));
-    g.fillRoundedRectangle (cap, 3.0f);
+    // Daylight: a white rounded cap with a small shadow, a hairline and a grip line.
+    const auto capRadius = juce::jmin (cap.getWidth(), cap.getHeight()) * 0.5f;
+    chrome::drawSmallShadow (g, cap, capRadius);
+    g.setColour (hot ? c.controlHover : c.control);
+    g.fillRoundedRectangle (cap, capRadius);
+    g.setColour (c.border);
+    g.drawRoundedRectangle (cap.reduced (0.5f), capRadius, 1.0f);
+    g.setColour (hot ? c.accent : c.textTertiary);
+    g.fillRect (vertical ? cap.withSizeKeepingCentre (cap.getWidth() * 0.5f, 1.5f)
+                         : cap.withSizeKeepingCentre (1.5f, cap.getHeight() * 0.5f));
 }
 
 void Fader::mouseEnter (const juce::MouseEvent&)  { repaint(); updateReadout(); }

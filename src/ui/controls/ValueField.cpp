@@ -29,7 +29,7 @@ void ValueField::setChoices (std::vector<double> c)
 
 int ValueField::getIdealWidth() const
 {
-    return juce::roundToInt (fonts::tabularWidth (widestText, fonts::medium (fontHeight))) + 2 * metrics::s;
+    return juce::roundToInt (fonts::tabularWidth (widestText, fonts::monoMedium (fontHeight))) + 2 * metrics::s;
 }
 
 void ValueField::refresh()
@@ -91,19 +91,25 @@ void ValueField::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat();
     const bool hot = isMouseOver() || dragging;
 
-    g.setColour (hot ? c.controlHover : c.sunken);
-    g.fillRoundedRectangle (r, metrics::radius);
+    // In a readout block (flat) only hovering shows the field; on its own it's a pill-shaped well.
+    const auto radius = flat ? 6.0f : r.getHeight() * 0.5f;   // a pill on its own
+
+    if (! flat || hot)
+    {
+        g.setColour (hot ? (flat ? c.textPrimary.withAlpha (0.06f) : c.controlHover) : c.sunken);
+        g.fillRoundedRectangle (r, radius);
+    }
 
     if (hasKeyboardFocus (false))
     {
         g.setColour (c.accent);
-        g.drawRoundedRectangle (r.reduced (1.0f), metrics::radius, 1.5f);
+        g.drawRoundedRectangle (r.reduced (1.0f), radius, 1.5f);
     }
 
     if (editor == nullptr)
     {
         g.setColour (c.textPrimary);
-        fonts::drawTabular (g, format (shownValue), fonts::medium (fontHeight), r, juce::Justification::centred);
+        fonts::drawTabular (g, format (shownValue), fonts::monoMedium (fontHeight), r, juce::Justification::centred);
     }
 }
 
@@ -190,7 +196,7 @@ bool ValueField::keyPressed (const juce::KeyPress& key)
 void ValueField::startTyping()
 {
     editor = std::make_unique<juce::TextEditor>();
-    editor->setFont (fonts::medium (fontHeight));
+    editor->setFont (fonts::monoMedium (fontHeight));
     editor->setJustification (juce::Justification::centred);
     editor->setIndents (2, 0);
     editor->setText (format (getValue ? getValue() : shownValue).retainCharacters ("0123456789.-"), false);

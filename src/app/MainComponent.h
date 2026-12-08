@@ -14,6 +14,7 @@
 #include "ui/shell/BrowserPanel.h"
 #include "ui/panels/PanelWindow.h"
 #include "ui/design/Theme.h"
+#include "ui/design/PanelChrome.h"
 
 namespace tune
 {
@@ -83,6 +84,7 @@ private:
     ui::Workspace workspace;
     ui::Inspector inspector;
     juce::Viewport inspectorView;
+    ui::PanelFrame browserFrame, inspectorFrame;   // round the floating panels' corners
     ui::StatusBar statusBar;
    #if ! JUCE_MAC
     juce::MenuBarComponent menuBar { this };

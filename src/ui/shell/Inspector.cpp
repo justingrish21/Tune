@@ -330,9 +330,12 @@ private:
 };
 
 //==============================================================================
-Inspector::Inspector (Session& s, AppActions& a) : session (s), actions (a)
+Inspector::Inspector (Session& s, AppActions& a, bool mixerWell) : session (s), actions (a), followsMixer (mixerWell)
 {
     setOpaque (true);
+
+    if (followsMixer)
+        addMouseListener (this, true);   // a click anywhere in the well picks its track
 
     addEffectButton.setLabel ("Add Effect");
     addEffectButton.setStyle (IconButton::Style::filled);
@@ -380,6 +383,28 @@ void Inspector::sessionProjectChanged()
     attach();
 }
 
+void Inspector::projectSelectionChanged()
+{
+    // The mixer's well only changes when another mixer track is picked: selecting the one it
+    // shows (a click in the well does) mustn't rebuild the slot being clicked.
+    if (followsMixer && session.project().getMixerCursor() == track.get() && ! showingChannel
+         && showingMaster == (track == nullptr))
+        return;
+
+    rebuild();
+}
+
+void Inspector::mouseDown (const juce::MouseEvent&)
+{
+    if (! followsMixer)
+        return;
+
+    auto& p = session.project();
+
+    if (! p.isMixerTrackSelected() || p.getSelectedMixerTrack() != track.get())
+        p.setSelectedMixerTrack (track.get());
+}
+
 te::PluginList* Inspector::effectList() const
 {
     if (showingMaster)
@@ -391,9 +416,9 @@ te::PluginList* Inspector::effectList() const
 void Inspector::rebuild()
 {
     auto& p = session.project();
-    const bool mixer = p.isMixerTrackSelected();
+    const bool mixer = followsMixer || p.isMixerTrackSelected();
     auto* audio = mixer ? nullptr : p.getSelectedAudioTrack();
-    track = mixer ? p.getSelectedMixerTrack() : audio != nullptr ? audio : p.getSelectedChannel();
+    track = followsMixer ? p.getMixerCursor() : mixer ? p.getSelectedMixerTrack() : audio != nullptr ? audio : p.getSelectedChannel();
     showingMaster = mixer && track == nullptr;
     showingChannel = ! mixer && audio == nullptr && track != nullptr;
 
@@ -448,7 +473,7 @@ void Inspector::showAddSendMenu()
 {
     auto& p = session.project();
 
-    if (track == nullptr || ! p.isMixerTrackSelected())
+    if (track == nullptr || ! (followsMixer || p.isMixerTrackSelected()))
         return;
 
     juce::WeakReference<Project> proj (&p);
@@ -602,7 +627,7 @@ void Inspector::dropSlot (Slot& slot, int y)
 void Inspector::paint (juce::Graphics& g)
 {
     const auto& c = colours();
-    g.fillAll (c.panel);
+    g.fillAll (followsMixer ? c.sunken : c.panel);
 
     if (effectList() == nullptr)
     {
@@ -639,7 +664,7 @@ void Inspector::paint (juce::Graphics& g)
     }
 
     g.setFont (fonts::semibold (fonts::caption));
-    g.setColour (c.textTertiary);
+    g.setColour (c.textSecondary);
 
     if (showingChannel)
         g.drawText ("INSTRUMENT", instrumentHeading, juce::Justification::bottomLeft, false);
@@ -652,7 +677,7 @@ void Inspector::paint (juce::Graphics& g)
     if (addSendButton.isVisible())
         g.drawText ("SENDS", sendsHeading, juce::Justification::bottomLeft, false);
 
-    g.setColour (c.textTertiary);
+    g.setColour (c.textSecondary);
     g.setFont (fonts::regular (fonts::caption));
 
     if (count == 0)

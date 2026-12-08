@@ -66,13 +66,15 @@ void SearchField::paint (juce::Graphics& g)
     const auto& c = colours();
     auto r = getLocalBounds().toFloat();
 
+    // A pill-shaped well; the focus ring is the accent.
+    const auto radius = r.getHeight() * 0.5f;
     g.setColour (c.sunken);
-    g.fillRoundedRectangle (r, metrics::radius);
+    g.fillRoundedRectangle (r, radius);
 
     if (editor.hasKeyboardFocus (true))
     {
         g.setColour (c.accent);
-        g.drawRoundedRectangle (r.reduced (1.0f), metrics::radius, 2.0f);
+        g.drawRoundedRectangle (r.reduced (1.0f), radius - 1.0f, 2.0f);
     }
 
     icons::draw (g, "search", r.removeFromLeft (r.getHeight()).reduced (r.getHeight() * 0.28f), c.textTertiary);

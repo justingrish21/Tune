@@ -18,6 +18,8 @@ add_executable(tune_tests
     RackTests.cpp
     ScannerTests.cpp
     CrashLogTests.cpp
+    ThemeTests.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/design/Theme.cpp
     TestPluginFormat.h
     ${PROJECT_SOURCE_DIR}/src/app/ComputerKeyboard.cpp
     PerformanceTests.cpp)

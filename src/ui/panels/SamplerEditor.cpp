@@ -170,7 +170,7 @@ SamplerEditor::Marker SamplerEditor::markerAt (juce::Point<float> p) const
 void SamplerEditor::paint (juce::Graphics& g)
 {
     const auto& c = colours();
-    g.fillAll (c.window);
+    g.fillAll (c.panel);
 
     // Header: the sample's name, or how to get one.
     auto header = getLocalBounds().reduced (pad, 0).removeFromTop (headerHeight);
@@ -229,7 +229,7 @@ void SamplerEditor::paint (juce::Graphics& g)
         }
 
         // Dim outside the region, then the markers.
-        g.setColour (c.window.withAlpha (0.45f));
+        g.setColour (c.panel.withAlpha (0.45f));
         g.fillRect (juce::Rectangle<float> (wave.getX(), wave.getY(), startX - wave.getX(), wave.getHeight()));
         g.fillRect (juce::Rectangle<float> (endX, wave.getY(), wave.getRight() - endX, wave.getHeight()));
 
@@ -264,7 +264,7 @@ void SamplerEditor::paint (juce::Graphics& g)
     }
     else
     {
-        g.setColour (c.textTertiary);
+        g.setColour (c.textSecondary);
         g.setFont (fonts::regular (fonts::body));
         g.drawText ("Drop a sample here", waveArea, juce::Justification::centred, false);
     }
@@ -274,7 +274,7 @@ void SamplerEditor::paint (juce::Graphics& g)
     for (auto [area, title] : { std::pair { sampleGroup, "SAMPLE" }, std::pair { envelopeGroup, "ENVELOPE" },
                                 std::pair { filterGroup, "FILTER" } })
     {
-        g.setColour (c.textTertiary);
+        g.setColour (c.textSecondary);
         g.drawText (title, area.withHeight (groupTitle).reduced (6, 0), juce::Justification::centredLeft, false);
     }
 

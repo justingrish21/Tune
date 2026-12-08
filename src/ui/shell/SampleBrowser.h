@@ -66,6 +66,10 @@ private:
     std::unique_ptr<Tree> tree;
     std::unique_ptr<RootItem> root;
     juce::TextButton emptyAddButton { "Add Folder..." };
+    IconButton previewButton { "play", "Play or stop the sample (Escape stops it)" };
+    juce::Rectangle<int> previewBar;      // the bar at the bottom: what was heard last, and how far in
+    juce::File barFile;
+    int shownProgressPixels = -1;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<juce::XmlElement> openness;   // the folder tree's, kept while searching
     juce::String emptyMessage;
@@ -76,6 +80,9 @@ private:
     void sampleIndexChanged() override      { if (search.getText().trim().isNotEmpty()) rebuild(); }
     void timerCallback() override;
     juce::File selectedFile() const;
+    void previewStateChanged();
+    void paintPreviewBar (juce::Graphics&);
+    juce::Rectangle<int> progressArea() const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SampleBrowser)
 };

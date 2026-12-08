@@ -58,7 +58,11 @@ FL Studio-style workflow and a clean, Apple-like design.
 - Export WAV (Ctrl+R): the song or the current pattern, 44.1 to 96 kHz, 16/24/32-bit.
 - Play the selected channel from the computer keyboard (FL's layout) or any MIDI input.
 - Projects: new, open, save, undo/redo, autosave and crash recovery.
-- Dark and light appearance with a choice of accent colour.
+- The Daylight look: floating white panels on a soft grey window, pill controls, one blue
+  accent, Inter for text and JetBrains Mono for every number. A matching dark Daylight
+  (Ctrl+Shift+D) keeps the same shapes; the accent colour can still be changed.
+- Sample browser: folders with sample counts, the key a file name states (Loop_120_Am),
+  and a preview bar with the sample's progress.
 - Every action has a keyboard shortcut; see `CLAUDE.md` for the list.
 
 ## Known issues

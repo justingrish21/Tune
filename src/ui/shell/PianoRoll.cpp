@@ -8,7 +8,7 @@ namespace tune::ui
 {
 namespace
 {
-    constexpr int headerHeight = 40;
+    constexpr int headerHeight = metrics::paneHeaderHeight;
     constexpr int rulerHeight = 22;
     constexpr int keysWidth = 64;
     constexpr int velocityHeight = 76;
@@ -75,7 +75,7 @@ public:
             const bool isBar = std::abs (std::remainder (b, bar)) < 1.0e-6;
             const bool isBeat = std::abs (std::remainder (b, beat)) < 1.0e-6;
 
-            if (isBar)              g.setColour (c.textTertiary.withAlpha (0.55f));
+            if (isBar)              g.setColour (c.border);
             else if (isBeat)        { if (! drawBeats) continue; g.setColour (c.separator); }
             else                    { if (! drawSteps) continue; g.setColour (c.separator.withAlpha (0.35f)); }
 
@@ -136,14 +136,15 @@ public:
                     fill = fill.interpolatedWith (juce::Colours::white, 0.35f);
 
                 g.setColour (fill);
-                g.fillRoundedRectangle (r.reduced (0.5f, 0.5f), 2.5f);
-                g.setColour (selected ? juce::Colours::white : colour.darker (0.6f));
-                g.drawRoundedRectangle (r.reduced (0.5f, 0.5f), 2.5f, selected ? 1.5f : 1.0f);
+                const auto radius = juce::jmin (4.0f, r.getHeight() * 0.35f);
+                g.fillRoundedRectangle (r.reduced (0.5f, 0.5f), radius);
+                g.setColour (selected ? c.accent : colour.darker (0.45f).withAlpha (0.7f));
+                g.drawRoundedRectangle (r.reduced (selected ? 0.75f : 0.5f), radius, selected ? 1.5f : 1.0f);
 
                 if (r.getWidth() > 28.0f)
                 {
-                    g.setColour (fill.contrasting (0.75f).withAlpha (0.85f));
-                    g.setFont (fonts::medium (10.0f));
+                    g.setColour (Theme::contrast (juce::Colours::white, fill) >= 3.0f ? juce::Colours::white : c.textPrimary);
+                    g.setFont (fonts::monoMedium (9.5f));
                     g.drawText (music::noteName (n->getNoteNumber()), r.reduced (4.0f, 0.0f),
                                 juce::Justification::centredLeft, false);
                 }
@@ -548,7 +549,7 @@ public:
         auto& live = owner.session.liveInput();
         const int top = owner.yToPitch (0.0f), bottom = owner.yToPitch ((float) getHeight());
 
-        g.fillAll (juce::Colour (0xffe6e6ea));
+        g.fillAll (c.keyWhite);
 
         for (int pitch = top; pitch >= bottom; --pitch)
         {
@@ -557,8 +558,8 @@ public:
 
             if (isBlackKey (pitch))
             {
-                g.setColour (down ? c.accent : juce::Colour (0xff2c2c30));
-                g.fillRoundedRectangle (0.0f, y + 1.0f, w * 0.62f, (float) rowHeight - 2.0f, 2.0f);
+                g.setColour (down ? c.accent : c.keyBlack);
+                g.fillRoundedRectangle (0.0f, y + 1.0f, w * 0.62f, (float) rowHeight - 2.0f, 3.0f);
             }
             else
             {
@@ -571,15 +572,15 @@ public:
                 // A line between white keys that aren't separated by a black one.
                 if (pitch % 12 == 0 || pitch % 12 == 5)
                 {
-                    g.setColour (juce::Colour (0xffb8b8be));
+                    g.setColour (c.keyLine);
                     g.fillRect (0.0f, y + rowHeight - 1.0f, w, 1.0f);
                 }
             }
 
             if (pitch % 12 == 0)
             {
-                g.setColour (juce::Colour (0xff55555c));
-                g.setFont (fonts::medium (10.0f));
+                g.setColour (c.keyText);
+                g.setFont (fonts::mono (10.0f));
                 g.drawText (music::noteName (pitch), juce::Rectangle<float> (0.0f, y, w - 4.0f, (float) rowHeight),
                             juce::Justification::centredRight, false);
             }
@@ -635,7 +636,7 @@ public:
 
                 if (barIndex % labelEvery == 0)
                 {
-                    g.setColour (b < p.getPatternLengthBeats() ? c.textSecondary : c.textTertiary);
+                    g.setColour (b < p.getPatternLengthBeats() ? c.textPrimary : c.textSecondary);
                     g.setFont (fonts::medium (fonts::caption));
                     g.drawText (juce::String (barIndex + 1), juce::Rectangle<float> (x + 3.0f, 0.0f, 40.0f, (float) getHeight() - 2.0f),
                                 juce::Justification::centredLeft, false);
@@ -1407,7 +1408,7 @@ void PianoRoll::updatePlayhead()
 void PianoRoll::paint (juce::Graphics& g)
 {
     const auto& c = colours();
-    g.fillAll (c.window);
+    g.fillAll (c.panel);
 
     auto header = headerArea.reduced (metrics::l, 0);
     g.setColour (c.textPrimary);
@@ -1431,7 +1432,7 @@ void PianoRoll::paint (juce::Graphics& g)
         g.drawText (text, r, juce::Justification::centredLeft, true);
     }
 
-    g.setColour (c.textTertiary);
+    g.setColour (c.textSecondary);
     g.setFont (fonts::medium (9.5f));
     g.drawText ("VELOCITY", juce::Rectangle<int> (0, velocityLane->getY(), keysWidth - 6, velocityLane->getHeight()),
                 juce::Justification::centredRight, false);

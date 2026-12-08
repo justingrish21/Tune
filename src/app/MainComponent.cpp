@@ -69,6 +69,8 @@ MainComponent::MainComponent (Session& s, juce::ApplicationCommandManager& cm, C
     inspectorView.setViewedComponent (&inspector, false);
     inspectorView.setScrollBarsShown (true, false);
     addAndMakeVisible (inspectorView);
+    addChildComponent (browserFrame);
+    addChildComponent (inspectorFrame);
     addAndMakeVisible (statusBar);
    #if ! JUCE_MAC
     addAndMakeVisible (menuBar);
@@ -154,17 +156,17 @@ MainComponent::~MainComponent()
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (ui::colours().window);
+
+    // The browser and inspector float like the panes (whose shadows the workspace draws).
+    if (browser.isVisible())
+        ui::chrome::drawPanelShadow (g, browser.getBounds());
+
+    if (inspectorView.isVisible())
+        ui::chrome::drawPanelShadow (g, inspectorView.getBounds());
 }
 
-void MainComponent::paintOverChildren (juce::Graphics& g)
+void MainComponent::paintOverChildren (juce::Graphics&)
 {
-    g.setColour (ui::colours().separator);
-
-    if (browserAmount > 0.0f)
-        g.fillRect (browser.getRight(), browser.getY(), 1, browser.getHeight());
-
-    if (inspectorAmount > 0.0f)
-        g.fillRect (inspectorView.getX() - 1, inspectorView.getY(), 1, inspectorView.getHeight());
 }
 
 void MainComponent::resized()
@@ -176,23 +178,28 @@ void MainComponent::resized()
    #endif
 
     transport.setBounds (r.removeFromTop (ui::metrics::transportHeight));
-    statusBar.setBounds (r.removeFromBottom (26));
+    statusBar.setBounds (r.removeFromBottom (ui::metrics::statusHeight));
 
-    // Panels slide in from the edges; their width stays fixed while they move.
-    const auto ease = [] (float t) { return 1.0f - std::pow (1.0f - t, 3.0f); };
-    const int bw = juce::roundToInt (ui::metrics::browserWidth * ease (browserAmount));
-    const int iw = juce::roundToInt (ui::metrics::inspectorWidth * ease (inspectorAmount));
+    // Panels slide in from the edges (ease-out); their width stays fixed while they move.
+    // Each takes its width plus the gap on its outer side; the workspace adds the inner gap.
+    const int gap = ui::metrics::panelGap;
+    const int bw = juce::roundToInt ((ui::metrics::browserWidth + gap) * ui::motion::easeOut (browserAmount));
+    const int iw = juce::roundToInt ((ui::metrics::inspectorWidth + gap) * ui::motion::easeOut (inspectorAmount));
 
-    browser.setBounds (r.getX() - (ui::metrics::browserWidth - bw), r.getY(), ui::metrics::browserWidth, r.getHeight());
-    browser.setVisible (bw > 0);
+    browser.setBounds (r.getX() + bw - ui::metrics::browserWidth, r.getY() + gap,
+                       ui::metrics::browserWidth, r.getHeight() - 2 * gap);
+    browser.setVisible (bw > gap);
     r.removeFromLeft (bw);
 
-    inspectorView.setBounds (r.getRight() - iw, r.getY(), ui::metrics::inspectorWidth, r.getHeight());
-    inspectorView.setVisible (iw > 0);
+    inspectorView.setBounds (r.getRight() - iw, r.getY() + gap, ui::metrics::inspectorWidth, r.getHeight() - 2 * gap);
+    inspectorView.setVisible (iw > gap);
     inspector.fitToViewport();
     r.removeFromRight (iw);
 
     workspace.setBounds (r);
+    browserFrame.track (browser);
+    inspectorFrame.track (inspectorView);
+    repaint();   // the panels' shadows
 }
 
 juce::String MainComponent::getWindowTitle() const
@@ -272,7 +279,7 @@ void MainComponent::toggleAppearance()
     auto& theme = ui::Theme::get();
     const auto next = theme.getAppearance() == ui::Appearance::dark ? ui::Appearance::light : ui::Appearance::dark;
     theme.setAppearance (next);
-    session.engine().getSettings().setValue ("tune.appearance", next == ui::Appearance::dark ? "dark" : "light");
+    session.engine().getSettings().setValue ("tune.daylight.appearance", next == ui::Appearance::dark ? "dark" : "light");
 }
 
 void MainComponent::setAccent (ui::Accent a)

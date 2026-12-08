@@ -8,8 +8,9 @@ namespace tune
 {
 static const juce::Colour channelColours[] =
 {
-    juce::Colour (0xff5e9cff), juce::Colour (0xffb98aff), juce::Colour (0xffff7aa8), juce::Colour (0xffff9f5a),
-    juce::Colour (0xffffd166), juce::Colour (0xff5fd39a), juce::Colour (0xff4fd1d9), juce::Colour (0xffa0a7b4)
+    // Daylight: saturated enough to read on white.
+    juce::Colour (0xff2f6bff), juce::Colour (0xffe8590c), juce::Colour (0xff12a06a), juce::Colour (0xff7a4dff),
+    juce::Colour (0xffc99700), juce::Colour (0xff0a8fb8), juce::Colour (0xffd6336c)
 };
 
 juce::Array<juce::Colour> Project::getChannelPalette()

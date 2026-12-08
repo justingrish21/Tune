@@ -12,13 +12,13 @@ namespace tune::ui
 {
 namespace
 {
-    constexpr int headerHeight = 40;
+    constexpr int headerHeight = metrics::paneHeaderHeight;
     constexpr int rulerHeight = 22;
     constexpr int laneHeaderWidth = 72;
     constexpr int scrollBarSize = 10;
     constexpr double minPixelsPerBeat = 2.0, maxPixelsPerBeat = 240.0;
     constexpr float resizeEdge = 6.0f;
-    constexpr float titleHeight = 15.0f;
+    constexpr float titleHeight = 16.0f;
     constexpr float fadeHandleRadius = 4.0f;
 
     enum SnapId { snapBar = 1, snapBeat, snapStep, snapNone };
@@ -33,6 +33,48 @@ namespace
     }
 
     juce::String dot()   { return juce::String::fromUTF8 ("  \xc2\xb7  "); }
+
+    /// The name strip's fill: the clip colour, darkened just enough for white text (cached).
+    juce::Colour stripColour (juce::Colour colour)
+    {
+        static std::map<juce::uint32, juce::Colour> cache;
+        auto [it, added] = cache.try_emplace (colour.getARGB());
+
+        if (added)
+            it->second = Theme::readableFill (colour, juce::Colours::white);
+
+        return it->second;
+    }
+
+    float clipRadius (juce::Rectangle<float> body)
+    {
+        return juce::jmin ((float) metrics::clipRadius, body.getHeight() * 0.5f, body.getWidth() * 0.5f);
+    }
+
+    /** Daylight's clip: a body tinted with the colour and a solid name strip in it, 10 px
+        corners. Returns the strip. */
+    juce::Rectangle<float> drawClipBody (juce::Graphics& g, juce::Rectangle<float> body, juce::Colour colour, bool selected)
+    {
+        const auto& c = colours();
+        const auto radius = clipRadius (body);
+        g.setColour (c.panel.interpolatedWith (colour, selected ? 0.30f : 0.16f));
+        g.fillRoundedRectangle (body, radius);
+
+        const auto title = body.withHeight (juce::jmin (titleHeight, body.getHeight()));
+        juce::Path strip;
+        strip.addRoundedRectangle (title.getX(), title.getY(), title.getWidth(), title.getHeight(), radius, radius,
+                                   true, true, false, false);
+        g.setColour (stripColour (colour));
+        g.fillPath (strip);
+        return title;
+    }
+
+    /// The clip's edge: a hairline of its colour, or the accent when selected.
+    void drawClipOutline (juce::Graphics& g, juce::Rectangle<float> body, juce::Colour colour, bool selected)
+    {
+        g.setColour (selected ? colours().accent : colour.withAlpha (0.55f));
+        g.drawRoundedRectangle (body.reduced (selected ? 0.75f : 0.5f), clipRadius (body), selected ? 1.5f : 1.0f);
+    }
 }
 
 //==============================================================================
@@ -95,7 +137,7 @@ public:
                 if (barIndex % barEvery != 0)
                     continue;
 
-                g.setColour (barIndex % (barEvery * 4) == 0 ? c.textTertiary.withAlpha (0.55f) : c.separator);
+                g.setColour (barIndex % (barEvery * 4) == 0 ? c.border : c.separator);
             }
             else
             {
@@ -191,7 +233,7 @@ public:
         if (owner.lastPlayBeat >= 0.0)
         {
             g.setColour (p.isRecording() ? c.danger : c.accent);
-            g.fillRect (owner.beatToX (owner.lastPlayBeat) - 0.5f, 0.0f, 1.5f, (float) getHeight());
+            g.fillRect (owner.beatToX (owner.lastPlayBeat) - 1.0f, 0.0f, 2.0f, (float) getHeight());   // the 2 px playhead
         }
     }
 
@@ -201,22 +243,16 @@ public:
         const auto colour = p.getPatternColour (placement.pattern);
         const bool selected = owner.isSelected (placement.id);
         const bool current = placement.pattern == p.getCurrentPattern();
-        const auto body = r.reduced (0.5f, 1.5f);
+        const auto body = r.reduced (1.0f, 2.0f);
 
-        g.setColour (colour.withAlpha (selected ? 0.55f : 0.32f));
-        g.fillRoundedRectangle (body, 3.0f);
-
-        // Title strip with the pattern's name.
-        auto title = body.withHeight (titleHeight);
-        g.setColour (colour.withAlpha (selected ? 1.0f : 0.85f));
-        g.fillRoundedRectangle (title, 3.0f);
-        g.fillRect (title.withTrimmedTop (8.0f));
+        // Tinted body, and the name strip with the pattern's name in white.
+        const auto title = drawClipBody (g, body, colour, selected);
 
         if (body.getWidth() > 18.0f)
         {
-            g.setColour (colour.contrasting (0.8f));
-            g.setFont (fonts::medium (10.0f));
-            g.drawText (p.getPatternName (placement.pattern), title.reduced (4.0f, 0.0f), juce::Justification::centredLeft, true);
+            g.setColour (juce::Colours::white);
+            g.setFont (fonts::semibold (10.5f));
+            g.drawText (p.getPatternName (placement.pattern), title.reduced (6.0f, 0.0f), juce::Justification::centredLeft, true);
         }
 
         // The pattern's notes (every channel), repeated across the clip.
@@ -233,8 +269,7 @@ public:
             g.fillRect (x, body.getY() + titleHeight + 1.0f, 1.0f, body.getHeight() - titleHeight - 1.0f);
         }
 
-        g.setColour (selected ? juce::Colours::white : current ? colour.brighter (0.4f) : colour.darker (0.3f));
-        g.drawRoundedRectangle (body, 3.0f, selected ? 1.5f : 1.0f);
+        drawClipOutline (g, body, current ? colour.darker (0.2f) : colour, selected);
     }
 
     //==============================================================================
@@ -451,29 +486,23 @@ public:
         auto& p = owner.project();
         const auto colour = clip.getTrack() != nullptr ? clip.getTrack()->getColour() : colours().accent;
         const bool selected = owner.isSelected (clip);
-        const auto body = r.reduced (0.5f, 1.5f);
+        const auto body = r.reduced (1.0f, 2.0f);
 
-        g.setColour (colour.withAlpha (selected ? 0.5f : 0.28f));
-        g.fillRoundedRectangle (body, 3.0f);
-
-        // Title strip: the menu arrow, then the name and what's been done to the sound.
-        auto title = body.withHeight (titleHeight);
-        g.setColour (colour.withAlpha (selected ? 1.0f : 0.85f));
-        g.fillRoundedRectangle (title, 3.0f);
-        g.fillRect (title.withTrimmedTop (8.0f));
+        // Name strip: the menu arrow, then the name and what's been done to the sound.
+        const auto title = drawClipBody (g, body, colour, selected);
 
         if (body.getWidth() > 18.0f)
         {
-            const auto ink = colour.contrasting (0.8f);
-            icons::draw (g, "chevron-down", title.withWidth (titleHeight).reduced (2.0f), ink);
+            const auto ink = juce::Colours::white;
+            icons::draw (g, "chevron-down", title.withWidth (titleHeight).reduced (3.0f).translated (3.0f, 0.0f), ink);
             g.setColour (ink);
-            g.setFont (fonts::medium (10.0f));
+            g.setFont (fonts::semibold (10.5f));
             auto text = describe (clip);
 
             if (const auto takes = p.getAudioClipTakeCount (clip); takes > 1)
                 text << dot() << "take " << (p.getAudioClipTake (clip) + 1) << "/" << takes;
 
-            g.drawText (text, title.withTrimmedLeft (titleHeight).reduced (2.0f, 0.0f), juce::Justification::centredLeft, true);
+            g.drawText (text, title.withTrimmedLeft (titleHeight + 3.0f).reduced (2.0f, 0.0f), juce::Justification::centredLeft, true);
         }
 
         // The waveform, at the clip's gain, only where it's visible.
@@ -541,8 +570,7 @@ public:
             }
         }
 
-        g.setColour (selected ? juce::Colours::white : colour.darker (0.3f));
-        g.drawRoundedRectangle (body, 3.0f, selected ? 1.5f : 1.0f);
+        drawClipOutline (g, body, colour, selected);
     }
 
     bool isMouseOverClip (te::WaveAudioClip& clip) const
@@ -1040,7 +1068,7 @@ public:
             const auto x = std::round (owner.beatToX (i * bar));
             g.setColour (c.textTertiary);
             g.fillRect (x, (float) getHeight() - 9.0f, 1.0f, 9.0f);
-            g.setColour (i * bar < songEnd ? c.textSecondary : c.textTertiary);
+            g.setColour (i * bar < songEnd ? c.textPrimary : c.textSecondary);
             g.setFont (fonts::medium (fonts::caption));
             g.drawText (juce::String (i + 1), juce::Rectangle<float> (x + 3.0f, 0.0f, 40.0f, (float) getHeight() - 2.0f),
                         juce::Justification::centredLeft, false);
@@ -1976,7 +2004,7 @@ void Playlist::updatePlayhead()
 void Playlist::paint (juce::Graphics& g)
 {
     const auto& c = colours();
-    g.fillAll (c.window);
+    g.fillAll (c.panel);
 
     auto header = headerArea.reduced (metrics::l, 0);
     g.setColour (c.textPrimary);

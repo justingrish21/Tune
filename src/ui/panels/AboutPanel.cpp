@@ -14,7 +14,7 @@ AboutPanel::AboutPanel()
 void AboutPanel::paint (juce::Graphics& g)
 {
     const auto& c = colours();
-    g.fillAll (c.window);
+    g.fillAll (c.panel);
 
     auto r = getLocalBounds().reduced (24, 20);
 

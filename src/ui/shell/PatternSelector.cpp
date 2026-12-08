@@ -4,6 +4,7 @@
 #include "ui/design/Theme.h"
 #include "ui/design/Fonts.h"
 #include "ui/design/Icons.h"
+#include "ui/design/PanelChrome.h"
 
 namespace tune::ui
 {
@@ -158,17 +159,17 @@ void PatternSelector::paint (juce::Graphics& g)
     const auto id = p.getCurrentPattern();
     auto r = getLocalBounds().toFloat();
 
-    g.setColour (isMouseOver (true) ? c.controlHover : c.control);
-    g.fillRoundedRectangle (r, metrics::radius);
+    // A pill with the pattern's colour swatch.
+    chrome::fillPill (g, r, isMouseOver (true) ? c.controlHover : c.control, c.border);
 
     if (editor != nullptr)
         return;
 
-    auto inner = r.reduced (8.0f, 0.0f);
-    const auto dot = inner.removeFromLeft (10.0f).withSizeKeepingCentre (10.0f, 10.0f);
+    auto inner = r.reduced (r.getHeight() * 0.5f - 3.0f, 0.0f);
+    const auto dot = inner.removeFromLeft (12.0f).withSizeKeepingCentre (12.0f, 12.0f);
     g.setColour (p.getPatternColour (id));
     g.fillEllipse (dot);
-    inner.removeFromLeft (7.0f);
+    inner.removeFromLeft (8.0f);
 
     icons::draw (g, "chevron-down", inner.removeFromRight (14.0f).withSizeKeepingCentre (12.0f, 12.0f), c.textSecondary);
     inner.removeFromRight (4.0f);

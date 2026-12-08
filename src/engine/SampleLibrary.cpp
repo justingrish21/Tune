@@ -188,7 +188,26 @@ void SampleLibrary::handleAsyncUpdate()
         return;
 
     index = std::move (*result);
+    folderCounts.clear();
     listeners.call ([] (Listener& l) { l.sampleIndexChanged(); });
+}
+
+int SampleLibrary::getFileCount (const juce::File& folder) const
+{
+    const auto key = folder.getFullPathName();
+
+    if (auto it = folderCounts.find (key); it != folderCounts.end())
+        return it->second;
+
+    const auto prefix = key.endsWithChar (juce::File::getSeparatorChar()) ? key : key + juce::File::getSeparatorString();
+    int count = 0;
+
+    for (auto& e : index)
+        if (e.file.getFullPathName().startsWithIgnoreCase (prefix))
+            ++count;
+
+    folderCounts[key] = count;
+    return count;
 }
 
 juce::Array<juce::File> SampleLibrary::search (const juce::String& query, int maxResults) const

@@ -195,7 +195,7 @@ void ExportPanel::timerCallback()
 void ExportPanel::paint (juce::Graphics& g)
 {
     const auto& c = colours();
-    g.fillAll (c.window);
+    g.fillAll (c.panel);
 
     g.setColour (c.textPrimary);
     g.setFont (fonts::semibold (fonts::title));

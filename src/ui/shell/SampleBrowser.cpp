@@ -1,6 +1,8 @@
 #include "SampleBrowser.h"
 #include "engine/SamplePreview.h"
 #include "engine/SamplerPlugin.h"
+#include "engine/Music.h"
+#include "ui/design/PanelChrome.h"
 #include "ui/design/Theme.h"
 #include "ui/design/Fonts.h"
 #include "ui/design/Icons.h"
@@ -45,9 +47,13 @@ static void sortByName (juce::Array<juce::File>& files)
 }
 
 //==============================================================================
-/** Draws an item row: icon, name, optional detail on the right, selection and hover. */
+/**
+    Draws an item row: icon, name, optional detail and key chip on the right, the selection
+    tint and hover. Counts and keys are numbers-ish, so they're in the mono face.
+*/
 static void paintRow (juce::Graphics& g, juce::TreeViewItem& item, int w, int h, const juce::String& icon,
-                      juce::Colour iconColour, const juce::String& name, const juce::String& detail, bool bold)
+                      juce::Colour iconColour, const juce::String& name, const juce::String& detail, bool bold,
+                      const juce::String& keyChip = {})
 {
     const auto& c = colours();
     auto r = juce::Rectangle<int> (w, h);
@@ -56,30 +62,41 @@ static void paintRow (juce::Graphics& g, juce::TreeViewItem& item, int w, int h,
 
     if (item.isSelected())
     {
-        g.setColour (focused ? c.accent : c.accentSubtle);
-        g.fillRoundedRectangle (r.toFloat().reduced (0.0f, 1.0f).withTrimmedRight ((float) metrics::s), metrics::radiusSmall);
+        const auto tint = r.toFloat().reduced (0.0f, 1.0f).withTrimmedRight ((float) metrics::s);
+        g.setColour (c.accentSubtle.withMultipliedAlpha (focused ? 1.4f : 1.0f));
+        g.fillRoundedRectangle (tint, metrics::radius);
     }
 
-    const auto primary = item.isSelected() && focused ? c.textOnAccent : c.textPrimary;
-    const auto secondary = primary == c.textOnAccent ? c.textOnAccent.withAlpha (0.75f) : c.textTertiary;
-
     r.removeFromLeft (metrics::xs);
-    icons::draw (g, icon, r.removeFromLeft (16).toFloat().withSizeKeepingCentre (14.0f, 14.0f),
-                 primary == c.textOnAccent ? primary : iconColour);
+    icons::draw (g, icon, r.removeFromLeft (16).toFloat().withSizeKeepingCentre (14.0f, 14.0f), iconColour);
     r.removeFromLeft (metrics::s);
     r.removeFromRight (metrics::s + metrics::xs);
 
+    if (keyChip.isNotEmpty())
+    {
+        const auto font = fonts::monoMedium (fonts::caption - 1.0f);
+        const int cw = (int) juce::GlyphArrangement::getStringWidth (font, keyChip) + 12;
+        const auto chip = r.removeFromRight (cw).toFloat().withSizeKeepingCentre ((float) cw, 16.0f);
+        g.setColour (c.sunken);
+        g.fillRoundedRectangle (chip, chip.getHeight() * 0.5f);
+        g.setColour (c.textPrimary);
+        g.setFont (font);
+        g.drawText (keyChip, chip, juce::Justification::centred, false);
+        r.removeFromRight (metrics::xs);
+    }
+
     if (detail.isNotEmpty())
     {
-        g.setColour (secondary);
-        g.setFont (fonts::regular (fonts::caption));
-        const auto dw = juce::jmin (r.getWidth() / 2,
-                                    (int) juce::GlyphArrangement::getStringWidth (fonts::regular (fonts::caption), detail) + 2);
+        const bool numeric = detail.containsOnly ("0123456789");
+        const auto font = numeric ? fonts::mono (fonts::caption) : fonts::regular (fonts::caption);
+        g.setColour (c.textSecondary);
+        g.setFont (font);
+        const auto dw = juce::jmin (r.getWidth() / 2, (int) juce::GlyphArrangement::getStringWidth (font, detail) + 2);
         g.drawText (detail, r.removeFromRight (dw), juce::Justification::centredRight, true);
         r.removeFromRight (metrics::xs);
     }
 
-    g.setColour (primary);
+    g.setColour (c.textPrimary);
     g.setFont (bold ? fonts::semibold (fonts::body) : fonts::regular (fonts::body));
     g.drawText (name, r, juce::Justification::centredLeft, true);
 }
@@ -88,7 +105,8 @@ static void paintRow (juce::Graphics& g, juce::TreeViewItem& item, int w, int h,
 class SampleBrowser::FileItem  : public juce::TreeViewItem
 {
 public:
-    FileItem (SampleBrowser& o, juce::File f, juce::String d = {}) : owner (o), file (std::move (f)), detail (std::move (d)) {}
+    FileItem (SampleBrowser& o, juce::File f, juce::String d = {})
+        : owner (o), file (std::move (f)), detail (std::move (d)), key (music::keyFromFileName (file.getFileNameWithoutExtension())) {}
 
     const juce::File& getFile() const               { return file; }
 
@@ -106,7 +124,7 @@ public:
                                   ? (juce::String::fromUTF8 ("\xe2\x98\x85 ") + detail).trim() : detail;
 
         paintRow (g, *this, w, h, playing ? "volume-2" : "audio-waveform", playing ? c.accent : c.textSecondary,
-                  file.getFileNameWithoutExtension(), detailText, false);
+                  file.getFileNameWithoutExtension(), detailText, false, key);
     }
 
     void itemSelectionChanged (bool isNowSelected) override
@@ -141,6 +159,7 @@ private:
     SampleBrowser& owner;
     juce::File file;
     juce::String detail;
+    juce::String key;   // stated in the file name ("Loop_120_Am")
     juce::uint32 selectedAt = 0;
 };
 
@@ -168,7 +187,7 @@ public:
         const bool missing = libraryFolder && ! folder.isDirectory();
         paintRow (g, *this, w, h, isOpen() ? "folder-open" : "folder", colours().textSecondary,
                   folder.getFileName().isEmpty() ? folder.getFullPathName() : folder.getFileName(),
-                  missing ? "Not found" : juce::String(), libraryFolder);
+                  missing ? "Not found" : juce::String (owner.getLibrary().getFileCount (folder)), libraryFolder);
     }
 
     void paintOpenCloseButton (juce::Graphics& g, const juce::Rectangle<float>& area, juce::Colour, bool) override
@@ -332,7 +351,19 @@ SampleBrowser::SampleBrowser (Session& s, AppActions& a)
     emptyAddButton.onClick = [this] { chooseFolderToAdd(); };
     addChildComponent (emptyAddButton);
 
-    session.engine().getSamplePreview().onStateChanged = [this] { tree->repaint(); };
+    previewButton.onClick = [this]
+    {
+        auto& p = session.engine().getSamplePreview();
+        if (p.isPlaying())
+            p.stop();
+        else if (auto f = selectedFile(); f != juce::File())
+            preview (f);
+        else if (barFile.existsAsFile())
+            preview (barFile);
+    };
+    addAndMakeVisible (previewButton);
+
+    session.engine().getSamplePreview().onStateChanged = [this] { previewStateChanged(); };
     startTimerHz (5);
     openness = juce::parseXML (session.engine().getSettings().getValue (opennessKey));
     library.addListener (this);
@@ -544,6 +575,19 @@ void SampleBrowser::timerCallback()
         session.engine().getSamplePreview().stop();
 
     projectWasPlaying = playing;
+
+    // Move the preview bar a pixel at a time.
+    if (auto& p = session.engine().getSamplePreview(); p.isPlaying() && ! previewBar.isEmpty())
+    {
+        const auto area = progressArea();
+        const int pixels = juce::roundToInt (juce::jlimit (0.0, 1.0, p.getProgress()) * area.getWidth());
+
+        if (pixels != shownProgressPixels)
+        {
+            shownProgressPixels = pixels;
+            repaint (previewBar);
+        }
+    }
 }
 
 bool SampleBrowser::keyPressed (const juce::KeyPress& key)
@@ -569,6 +613,87 @@ void SampleBrowser::paint (juce::Graphics& g)
         g.setFont (fonts::regular (fonts::body));
         g.drawFittedText (emptyMessage, area, juce::Justification::centredTop, 4);
     }
+
+    if (! previewBar.isEmpty())
+        paintPreviewBar (g);
+}
+
+//==============================================================================
+void SampleBrowser::previewStateChanged()
+{
+    auto& p = session.engine().getSamplePreview();
+    const bool playing = p.isPlaying();
+
+    if (playing)
+        barFile = p.getFile();
+
+    previewButton.setIcon (playing ? "square" : "play");
+    shownProgressPixels = -1;
+    // Only a playing preview moves the bar, so only then does it repaint often.
+    startTimerHz (playing ? 20 : 5);
+    tree->repaint();
+    repaint (previewBar);
+}
+
+static juce::String formatSeconds (double s)
+{
+    const auto whole = juce::jmax (0, (int) std::floor (s));
+    return juce::String (whole / 60) + ":" + juce::String (whole % 60).paddedLeft ('0', 2);
+}
+
+juce::Rectangle<int> SampleBrowser::progressArea() const
+{
+    auto inner = previewBar.reduced (metrics::s + 2, 0).withTrimmedLeft (28 + metrics::s);
+    return inner.removeFromBottom (inner.getHeight() / 2).removeFromTop (4).translated (0, 2);
+}
+
+void SampleBrowser::paintPreviewBar (juce::Graphics& g)
+{
+    const auto& c = colours();
+    chrome::fillWell (g, previewBar.toFloat());
+
+    auto& p = session.engine().getSamplePreview();
+    const bool playing = p.isPlaying();
+    auto text = previewBar.reduced (metrics::s + 2, 0).withTrimmedLeft (28 + metrics::s);
+    auto top = text.removeFromTop (text.getHeight() / 2).withTrimmedTop (4);
+
+    if (barFile == juce::File())
+    {
+        g.setColour (c.textSecondary);
+        g.setFont (fonts::regular (fonts::caption));
+        g.drawText ("Click a sample to hear it", previewBar.reduced (metrics::s + 2, 0).withTrimmedLeft (28 + metrics::s),
+                    juce::Justification::centredLeft, true);
+        return;
+    }
+
+    const auto length = playing ? p.getLengthSeconds() : 0.0;
+    const auto progress = playing ? juce::jlimit (0.0, 1.0, p.getProgress()) : 0.0;
+
+    if (length > 0.0)
+    {
+        const auto time = formatSeconds (progress * length) + " / " + formatSeconds (length);
+        const auto font = fonts::mono (fonts::caption);
+        const int tw = (int) juce::GlyphArrangement::getStringWidth (font, time) + 2;
+        g.setColour (c.textSecondary);
+        g.setFont (font);
+        g.drawText (time, top.removeFromRight (tw), juce::Justification::centredRight, false);
+        top.removeFromRight (metrics::s);
+    }
+
+    g.setColour (c.textPrimary);
+    g.setFont (fonts::medium (fonts::caption + 1.0f));
+    g.drawText (barFile.getFileNameWithoutExtension(), top, juce::Justification::centredLeft, true);
+
+    const auto track = progressArea().toFloat();
+    g.setColour (c.track);
+    g.fillRoundedRectangle (track, track.getHeight() * 0.5f);
+
+    if (progress > 0.0)
+    {
+        g.setColour (c.accent);
+        g.fillRoundedRectangle (track.withWidth (juce::jmax (track.getHeight(), track.getWidth() * (float) progress)),
+                                track.getHeight() * 0.5f);
+    }
 }
 
 void SampleBrowser::resized()
@@ -582,6 +707,13 @@ void SampleBrowser::resized()
     r.reduce (metrics::m, 0);
     search.setBounds (r.removeFromTop (30));
     r.removeFromTop (metrics::s);
+
+    const bool showBar = ! library.getFolders().isEmpty();
+    previewBar = showBar ? r.removeFromBottom (44 + metrics::m).withTrimmedBottom (metrics::m).withTrimmedTop (metrics::s)
+                         : juce::Rectangle<int>();
+    previewButton.setVisible (showBar);
+    previewButton.setBounds (previewBar.reduced (metrics::s, 0).removeFromLeft (28).withSizeKeepingCentre (28, 28));
+
     tree->setBounds (r.withTrimmedLeft (-metrics::xs).withRight (getWidth()));
 
     auto buttons = tree->getBounds().reduced (metrics::l).withTrimmedTop (64);

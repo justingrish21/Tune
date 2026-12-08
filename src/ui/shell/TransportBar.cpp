@@ -4,74 +4,24 @@
 #include "ui/design/Theme.h"
 #include "ui/design/Fonts.h"
 #include "ui/design/Icons.h"
+#include "ui/design/PanelChrome.h"
 
 namespace tune::ui
 {
-//==============================================================================
-class TransportBar::ModeSwitch  : public juce::Component,
-                                 public juce::SettableTooltipClient
-{
-public:
-    explicit ModeSwitch (TransportBar& o) : owner (o)
-    {
-        setRepaintsOnMouseActivity (true);
-        setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    }
-
-    void refresh()
-    {
-        const bool nowSong = owner.session.project().getPlayMode() == Project::PlayMode::song;
-
-        if (nowSong != song)
-        {
-            song = nowSong;
-            repaint();
-        }
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        const auto& c = colours();
-        auto r = getLocalBounds().toFloat();
-        g.setColour (c.sunken);
-        g.fillRoundedRectangle (r, metrics::radiusSmall);
-
-        auto left = r.removeFromLeft (r.getWidth() * 0.5f);
-        const auto selected = (song ? r : left).reduced (2.0f);
-        g.setColour (c.accent);
-        g.fillRoundedRectangle (selected, metrics::radiusSmall - 1.0f);
-
-        g.setFont (fonts::semibold (fonts::caption));
-        g.setColour (song ? c.textSecondary : c.textOnAccent);
-        g.drawText ("PAT", left, juce::Justification::centred, false);
-        g.setColour (song ? c.textOnAccent : c.textSecondary);
-        g.drawText ("SONG", r, juce::Justification::centred, false);
-    }
-
-    void mouseDown (const juce::MouseEvent& e) override
-    {
-        const bool wantSong = e.position.x >= (float) getWidth() * 0.5f;
-
-        if (wantSong != song)
-            owner.invoke (commands::toggleSongMode);
-    }
-
-private:
-    TransportBar& owner;
-    bool song = false;
-};
-
 //==============================================================================
 TransportBar::TransportBar (Session& s, juce::ApplicationCommandManager& cm)
     : session (s), commands (cm), patternSelector (s, cm)
 {
     setOpaque (true);
-    modeSwitch = std::make_unique<ModeSwitch> (*this);
-    addAndMakeVisible (*modeSwitch);
+    addAndMakeVisible (modeSwitch);
+    modeSwitch.onSelect = [this] (int) { invoke (commands::toggleSongMode); };
 
+    // Play starts (or stops) like Space; Stop only stops. Both are the Play/Stop command.
     playButton.onClick          = [this] { invoke (commands::playStop); };
+    stopButton.onClick          = [this] { if (session.project().isPlaying()) invoke (commands::playStop); };
     recordButton.onClick        = [this] { invoke (commands::toggleRecord); };
-    recordButton.setOnColour (colours().danger);
+    recordButton.setIconColour (colours().record);
+    recordButton.setOnColour (colours().record);
     loopButton.onClick          = [this] { invoke (commands::toggleLoop); };
     metronomeButton.onClick     = [this] { invoke (commands::toggleMetronome); };
     undoButton.onClick          = [this] { invoke (commands::undo); };
@@ -81,7 +31,7 @@ TransportBar::TransportBar (Session& s, juce::ApplicationCommandManager& cm)
     appearanceButton.onClick    = [this] { invoke (commands::toggleAppearance); };
     settingsButton.onClick      = [this] { invoke (commands::showAudioSettings); };
 
-    for (auto* b : { &playButton, &recordButton, &loopButton, &metronomeButton, &undoButton, &redoButton,
+    for (auto* b : { &playButton, &stopButton, &recordButton, &loopButton, &metronomeButton, &undoButton, &redoButton,
                      &browserButton, &inspectorButton, &appearanceButton, &settingsButton })
         addAndMakeVisible (b);
 
@@ -132,6 +82,7 @@ TransportBar::TransportBar (Session& s, juce::ApplicationCommandManager& cm)
     for (auto* f : { &bpmField, &numeratorField, &denominatorField, &loopBarsField })
     {
         f->setFontHeight (fonts::body);
+        f->setFlat (f != &loopBarsField);   // tempo and time signature sit in the readout block
         addAndMakeVisible (f);
     }
 
@@ -181,7 +132,14 @@ void TransportBar::updateTooltips()
     if (! modeKeys.isEmpty())
         modeTip << "  (" << modeKeys.getFirst().getTextDescriptionWithIcons() << ")";
 
-    modeSwitch->setTooltip (modeTip);
+    modeSwitch.setTooltip (modeTip);
+    juce::String stopTip = "Stop";
+    const auto playKeys = commands.getKeyMappings()->getKeyPressesAssignedToCommand (commands::playStop);
+
+    if (! playKeys.isEmpty())
+        stopTip << "  (" << playKeys.getFirst().getTextDescriptionWithIcons() << ")";
+
+    stopButton.setTooltip (stopTip);
     setCommandTooltip (undoButton, commands::undo);
     setCommandTooltip (redoButton, commands::redo);
     setCommandTooltip (browserButton, commands::toggleBrowser);
@@ -230,13 +188,13 @@ void TransportBar::refreshButtons()
     auto& p = session.project();
     const bool playing = p.isPlaying();
 
-    playButton.setIcon (playing ? "square" : "play");
     playButton.setToggleState (playing, juce::dontSendNotification);
+    stopButton.setEnabled (playing);
     recordButton.setToggleState (p.isRecording(), juce::dontSendNotification);
     metronomeButton.setToggleState (p.isMetronomeEnabled(), juce::dontSendNotification);
     loopButton.setToggleState (p.isLoopEnabled(), juce::dontSendNotification);
     loopButton.setEnabled (p.getPlayMode() == Project::PlayMode::song);
-    modeSwitch->refresh();
+    modeSwitch.setSelected (p.getPlayMode() == Project::PlayMode::song ? 1 : 0);
     undoButton.setEnabled (p.canUndo());
     redoButton.setEnabled (p.canRedo());
     appearanceButton.setIcon (Theme::get().getAppearance() == Appearance::dark ? "sun" : "moon");
@@ -271,11 +229,24 @@ void TransportBar::timerCallback()
         cpu = newCpu;
         repaint (cpuArea);
     }
+
+    // The project name and whether it has unsaved changes.
+    auto& p = session.project();
+    const auto newName = p.getName();
+    const bool newEdited = p.hasUnsavedChanges();
+
+    if (newName != projectName || newEdited != edited)
+    {
+        projectName = newName;
+        edited = newEdited;
+        repaint (projectArea);
+    }
 }
 
 void TransportBar::lookAndFeelChanged()
 {
-    recordButton.setOnColour (colours().danger);
+    recordButton.setIconColour (colours().record);
+    recordButton.setOnColour (colours().record);
     refreshButtons();
     repaint();
 }
@@ -284,110 +255,155 @@ void TransportBar::lookAndFeelChanged()
 void TransportBar::paint (juce::Graphics& g)
 {
     const auto& c = colours();
-    g.fillAll (c.panel);
+    g.fillAll (c.bar);
     g.setColour (c.separator);
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
 
-    // Position display
+    // Project name, and "Edited" under it while there are unsaved changes.
+    if (projectArea.getWidth() > 24)
+    {
+        auto pr = projectArea.toFloat();
+        const auto nameFont = fonts::semibold (fonts::body);
+
+        if (edited)
+        {
+            auto top = pr.removeFromTop (pr.getHeight() * 0.5f);
+            g.setColour (c.textPrimary);
+            g.setFont (nameFont);
+            g.drawText (projectName, top.withTrimmedBottom (1.0f), juce::Justification::bottomLeft, true);
+            g.setColour (c.textSecondary);
+            g.setFont (fonts::regular (fonts::caption));
+            g.drawText ("Edited", pr.withTrimmedTop (2.0f), juce::Justification::topLeft, true);
+        }
+        else
+        {
+            g.setColour (c.textPrimary);
+            g.setFont (nameFont);
+            g.drawText (projectName, pr, juce::Justification::centredLeft, true);
+        }
+    }
+
+    // The readout block: position, tempo and time signature in one recessed well.
+    chrome::fillWell (g, readoutArea.toFloat());
+
+    for (auto& d : readoutDividers)
+    {
+        g.setColour (c.separator);
+        g.fillRect (d);
+    }
+
     auto pos = positionArea.toFloat();
-    g.setColour (c.sunken);
-    g.fillRoundedRectangle (pos, metrics::radius);
     g.setColour (c.textPrimary);
-    fonts::drawTabular (g, positionText, fonts::semibold (fonts::display), pos.withTrimmedBottom (14.0f).translated (0, 2),
+    fonts::drawTabular (g, positionText, fonts::monoMedium (18.0f), pos.withTrimmedBottom (15.0f).translated (0.0f, 3.0f),
                         juce::Justification::centred);
     g.setColour (c.textSecondary);
-    fonts::drawTabular (g, timeText, fonts::regular (fonts::caption), pos.withTrimmedTop (pos.getHeight() - 18.0f),
+    fonts::drawTabular (g, timeText, fonts::mono (10.5f), pos.withTrimmedTop (pos.getHeight() - 17.0f),
                         juce::Justification::centred);
 
-    // Captions
     g.setFont (fonts::medium (9.5f));
-    g.setColour (c.textTertiary);
+    g.setColour (c.textSecondary);
     g.drawText ("BPM", bpmCaption, juce::Justification::centred, false);
     g.drawText ("TIME", sigCaption, juce::Justification::centred, false);
-    g.drawText ("PATTERN", patternCaption, juce::Justification::centred, false);
-    g.drawText ("LENGTH", loopCaption, juce::Justification::centred, false);
-    g.drawText ("MODE", modeCaption, juce::Justification::centred, false);
 
     g.setColour (c.textSecondary);
-    g.setFont (fonts::medium (fonts::body));
+    g.setFont (fonts::mono (fonts::body));
     g.drawText ("/", sigSlash, juce::Justification::centred, false);
 
-    // CPU
+    // CPU: a label, the load in mono and a thin bar under it.
     auto cpuR = cpuArea.toFloat();
-    icons::draw (g, "cpu", cpuR.removeFromLeft (16.0f).withSizeKeepingCentre (14.0f, 14.0f), c.textSecondary);
-    cpuR.removeFromLeft (6.0f);
     const auto pct = juce::jlimit (0.0f, 1.0f, cpu);
-    const auto barArea = cpuR.removeFromBottom (cpuR.getHeight() * 0.5f).withSizeKeepingCentre (cpuR.getWidth(), 3.0f)
-                             .translated (0.0f, -6.0f);
-    g.setColour (pct > 0.85f ? c.danger : pct > 0.6f ? c.warning : c.textPrimary);
-    fonts::drawTabular (g, juce::String (juce::roundToInt (pct * 100.0f)) + "%", fonts::medium (fonts::caption),
-                        cpuR.withTrimmedBottom (2.0f), juce::Justification::centredLeft);
-    g.setColour (c.sunken);
-    g.fillRoundedRectangle (barArea, 1.5f);
-    g.setColour (pct > 0.85f ? c.danger : pct > 0.6f ? c.warning : c.accent);
-    g.fillRoundedRectangle (barArea.withWidth (barArea.getWidth() * pct), 1.5f);
+    const auto level = pct > 0.85f ? c.danger : pct > 0.6f ? c.warning : c.accent;
+    auto top = cpuR.removeFromTop (cpuR.getHeight() * 0.5f);
+    g.setColour (c.textSecondary);
+    g.setFont (fonts::medium (9.5f));
+    g.drawText ("CPU", top.withTrimmedBottom (2.0f), juce::Justification::bottomLeft, false);
+    g.setColour (pct > 0.6f ? level : c.textPrimary);
+    fonts::drawTabular (g, juce::String (juce::roundToInt (pct * 100.0f)) + "%", fonts::monoMedium (fonts::caption),
+                        top.withTrimmedBottom (1.0f).withTrimmedTop (top.getHeight() - 14.0f), juce::Justification::right);
+    const auto barArea = cpuR.withHeight (4.0f).translated (0.0f, 3.0f);
+    g.setColour (c.track);
+    g.fillRoundedRectangle (barArea, 2.0f);
+    g.setColour (level);
+    g.fillRoundedRectangle (barArea.withWidth (juce::jmax (4.0f, barArea.getWidth() * pct)), 2.0f);
 }
 
 void TransportBar::resized()
 {
-    auto r = getLocalBounds().reduced (metrics::m, 0);
-    const int cy = getHeight() / 2;
-    const int fieldH = 24;
-    const int fieldY = cy - fieldH / 2 - 5;
-    auto captionFor = [&] (juce::Rectangle<int> field) { return juce::Rectangle<int> (field.getX(), field.getBottom() + 1, field.getWidth(), 12); };
-
-    playButton.setBounds (r.removeFromLeft (44).withSizeKeepingCentre (44, 36));
-    recordButton.setBounds (r.removeFromLeft (34).withSizeKeepingCentre (30, 30));
-    r.removeFromLeft (metrics::m);
-
-    auto mode = r.removeFromLeft (84).withY (fieldY).withHeight (fieldH);
-    modeSwitch->setBounds (mode);
-    modeCaption = captionFor (mode);
-    r.removeFromLeft (metrics::m);
-
-    positionArea = r.removeFromLeft (128).withSizeKeepingCentre (128, 42);
-    r.removeFromLeft (metrics::l);
-
-    auto bpm = r.removeFromLeft (bpmField.getIdealWidth()).withY (fieldY).withHeight (fieldH);
-    bpmField.setBounds (bpm);
-    bpmCaption = captionFor (bpm);
-    r.removeFromLeft (metrics::m);
-
-    auto num = r.removeFromLeft (numeratorField.getIdealWidth()).withY (fieldY).withHeight (fieldH);
-    numeratorField.setBounds (num);
-    sigSlash = r.removeFromLeft (12).withY (fieldY).withHeight (fieldH);
-    auto den = r.removeFromLeft (denominatorField.getIdealWidth()).withY (fieldY).withHeight (fieldH);
-    denominatorField.setBounds (den);
-    sigCaption = captionFor (num.getUnion (den));
-    r.removeFromLeft (metrics::m);
-
-    auto pattern = r.removeFromLeft (patternSelector.getIdealWidth()).withY (fieldY).withHeight (fieldH);
-    patternSelector.setBounds (pattern);
-    patternCaption = captionFor (pattern);
-    r.removeFromLeft (metrics::s);
-    auto loop = r.removeFromLeft (loopBarsField.getIdealWidth()).withY (fieldY).withHeight (fieldH);
-    loopBarsField.setBounds (loop);
-    loopCaption = captionFor (loop);
-    r.removeFromLeft (metrics::s);
-
-    loopButton.setBounds (r.removeFromLeft (30).withSizeKeepingCentre (30, 30));
-    metronomeButton.setBounds (r.removeFromLeft (30).withSizeKeepingCentre (30, 30));
+    auto r = getLocalBounds().reduced (metrics::l, 0);
+    const int h = getHeight();
+    auto centred = [h] (juce::Rectangle<int> column, int height) { return column.withSizeKeepingCentre (column.getWidth(), height).withY ((h - height) / 2); };
+    const int controlH = 30;
 
     // Right side, from the edge inwards.
     for (auto* b : { &inspectorButton, &browserButton, &appearanceButton, &settingsButton })
     {
-        b->setBounds (r.removeFromRight (30).withSizeKeepingCentre (30, 30));
+        b->setBounds (centred (r.removeFromRight (30), 30));
         r.removeFromRight (2);
     }
 
     r.removeFromRight (metrics::m);
-    masterMeter.setBounds (r.removeFromRight (110).withSizeKeepingCentre (110, 12));
-    r.removeFromRight (metrics::m);
-    cpuArea = r.removeFromRight (64).withSizeKeepingCentre (64, 30);
+    masterMeter.setBounds (centred (r.removeFromRight (112), 10));
+    r.removeFromRight (metrics::l);
+    cpuArea = centred (r.removeFromRight (58), 26);
+    r.removeFromRight (metrics::l);
+    redoButton.setBounds (centred (r.removeFromRight (30), 30));
+    undoButton.setBounds (centred (r.removeFromRight (30), 30));
     r.removeFromRight (metrics::m);
 
-    redoButton.setBounds (r.removeFromRight (30).withSizeKeepingCentre (30, 30));
-    undoButton.setBounds (r.removeFromRight (30).withSizeKeepingCentre (30, 30));
+    // Left: the project name takes what the rest leaves (up to 180 px).
+    const int modeW = modeSwitch.getIdealWidth (controlH);
+    const int readoutW = 118 + 1 + bpmField.getIdealWidth() + 8 + 1
+                         + numeratorField.getIdealWidth() + 12 + denominatorField.getIdealWidth() + 8;
+    const int leftNeeded = 38 + 8 + 34 + 6 + 34 + metrics::l + readoutW + metrics::m + modeW + metrics::m
+                           + patternSelector.getIdealWidth() + 6 + loopBarsField.getIdealWidth() + 6 + 30 + 30;
+    const int projectW = juce::jlimit (0, 180, r.getWidth() - leftNeeded - metrics::l);
+    projectArea = centred (r.removeFromLeft (projectW), 36);
+
+    if (projectW > 0)
+        r.removeFromLeft (metrics::l);
+
+    playButton.setBounds (centred (r.removeFromLeft (38), 38));
+    r.removeFromLeft (8);
+    stopButton.setBounds (centred (r.removeFromLeft (34), 34));
+    r.removeFromLeft (6);
+    recordButton.setBounds (centred (r.removeFromLeft (34), 34));
+    r.removeFromLeft (metrics::l);
+
+    // The readout block.
+    readoutArea = centred (r.removeFromLeft (readoutW), 44);
+    {
+        auto block = readoutArea;
+        positionArea = block.removeFromLeft (118);
+        readoutDividers[0] = block.removeFromLeft (1).reduced (0, 8);
+        block.removeFromLeft (4);
+
+        auto fieldRow = [&] (int width) { return block.removeFromLeft (width).withTrimmedBottom (16).withTrimmedTop (5); };
+        auto bpm = fieldRow (bpmField.getIdealWidth());
+        bpmField.setBounds (bpm);
+        bpmCaption = { bpm.getX(), bpm.getBottom(), bpm.getWidth(), 12 };
+        block.removeFromLeft (4);
+        readoutDividers[1] = block.removeFromLeft (1).reduced (0, 8);
+        block.removeFromLeft (4);
+
+        auto num = fieldRow (numeratorField.getIdealWidth());
+        numeratorField.setBounds (num);
+        sigSlash = block.removeFromLeft (12).withY (num.getY()).withHeight (num.getHeight());
+        auto den = fieldRow (denominatorField.getIdealWidth());
+        denominatorField.setBounds (den);
+        const auto sig = num.getUnion (den);
+        sigCaption = { sig.getX(), sig.getBottom(), sig.getWidth(), 12 };
+    }
+    r.removeFromLeft (metrics::m);
+
+    modeSwitch.setBounds (centred (r.removeFromLeft (modeW), controlH));
+    r.removeFromLeft (metrics::m);
+
+    patternSelector.setBounds (centred (r.removeFromLeft (patternSelector.getIdealWidth()), controlH));
+    r.removeFromLeft (6);
+    loopBarsField.setBounds (centred (r.removeFromLeft (loopBarsField.getIdealWidth()), controlH));
+    r.removeFromLeft (6);
+    loopButton.setBounds (centred (r.removeFromLeft (30), 30));
+    metronomeButton.setBounds (centred (r.removeFromLeft (30), 30));
 }
 
 } // namespace tune::ui

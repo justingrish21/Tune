@@ -39,6 +39,8 @@ target_sources(Tune PRIVATE
     ui/design/Fonts.h               ui/design/Fonts.cpp
     ui/design/Icons.h               ui/design/Icons.cpp
     ui/design/TuneLookAndFeel.h     ui/design/TuneLookAndFeel.cpp
+    ui/design/PanelChrome.h         ui/design/PanelChrome.cpp
+    ui/design/Motion.h
 
     ui/controls/IconButton.h        ui/controls/IconButton.cpp
     ui/controls/ValueField.h        ui/controls/ValueField.cpp
@@ -48,6 +50,7 @@ target_sources(Tune PRIVATE
     ui/controls/ReadoutBubble.h     ui/controls/ReadoutBubble.cpp
     ui/controls/SearchField.h       ui/controls/SearchField.cpp
     ui/controls/ColourMenu.h        ui/controls/ColourMenu.cpp
+    ui/controls/SegmentedControl.h  ui/controls/SegmentedControl.cpp
 
     ui/shell/TransportBar.h         ui/shell/TransportBar.cpp
     ui/shell/StatusBar.h            ui/shell/StatusBar.cpp

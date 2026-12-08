@@ -13,7 +13,9 @@ Apple-like look. C++20, JUCE + Tracktion Engine, CMake.
 - **Every action is an ApplicationCommand** with a keyboard shortcut (see table below),
   defined once in `MainComponent::getCommandInfo` and performed in `MainComponent::perform`.
   Keep FL Studio's shortcuts where FL has one.
-- **Design:** Inter font, Lucide icons, dark first with a light mode, one accent colour.
+- **Design (Daylight):** Inter for text, JetBrains Mono for every number, Lucide icons, light
+  first with a matching dark theme, one accent colour (blue #0A6CFF by default). See "Daylight"
+  below.
   Components never hard-code colours or sizes: they read `ui::colours()` and `ui::metrics`.
 - **Engine tests** live in `tests/` and run in CI on both platforms. New engine behaviour
   gets a test.
@@ -39,8 +41,10 @@ src/engine/             tune_core: no UI. TuneEngine, Project (+ ProjectPatterns
                         BuiltInEffects, LimiterPlugin, StereoDelayPlugin
 src/app/                Main, Session (open/save/recovery), MainComponent (commands, menus), ComputerKeyboard,
                         PluginWindowKeys, CrashReporter ("Tune quit unexpectedly" window)
-src/ui/design/          Theme (palette, metrics), Fonts, Icons, TuneLookAndFeel
-src/ui/controls/        IconButton, ValueField, Knob, Fader, LevelMeter, ReadoutBubble, SearchField, ColourMenu
+src/ui/design/          Theme (palette, metrics, contrast), Fonts, Icons, TuneLookAndFeel, PanelChrome (panels, wells,
+                        pills, segmented controls, pane titles), Motion (Tween)
+src/ui/controls/        IconButton, ValueField, Knob, Fader, LevelMeter, ReadoutBubble, SearchField, ColourMenu,
+                        SegmentedControl
 src/ui/shell/           TransportBar, PatternSelector, StatusBar, Workspace (the panes, detachable), Playlist,
                         ChannelList (the channel rack), PianoRoll, EditorCommands, Inspector, BrowserPanel
                         (PluginBrowser + SampleBrowser), Mixer
@@ -354,6 +358,40 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
   `TUNE_TEST_INSTRUMENT`), plays a note offline and checks the output isn't silent. Hidden
   from the default run and CI, which have no plugins installed.
 
+## Daylight (the design, v0.9)
+
+- **Tokens** live in `Theme.cpp` (`Palette`), light and dark. Light: window #E9E9EE, bars
+  #F7F7F9, panels white (16 px radius, hairline, two cached shadows), wells #F2F2F5 (10 px),
+  text #1D1D1F / #68686E, meter and track backgrounds #E3E3E8, accent #0A6CFF (selection
+  tint 9%), meters #34C759, the seven channel colours. Dark keeps the shapes and the blue.
+- **Contrast is tested** (`tests/ThemeTests.cpp`, `[theme]`): primary and secondary text reach
+  4.5:1 on every surface in both themes, on the selection tint and the focused tint, and the
+  text on every accent. That is why secondary text is #68686E (the spec's #6A6A70 is 4.44 on
+  the window) and the light yellow/green accents are darker. `textTertiary` is only for
+  disabled text and placeholders; anything informative is `textSecondary`. Clip name strips
+  use `Theme::readableFill` (the channel colour darkened until white text reaches 4.5:1).
+- **PanelChrome**: `drawPanelShadow` (cached `DropShadow` images, no live blur), `fillWell`,
+  `fillPill`, `drawSegmented`, `drawPaneTitle` (title + count, counts in mono). Panels float
+  with `panelGap` around them; `PanelFrame` overlays round the corners. Pane headers are
+  `metrics::paneHeaderHeight` (40): title, tools, full screen at the right.
+- **Controls**: pills for buttons, chips, search fields and `SegmentedControl` (a well with a
+  white pill that slides, 180 ms). `IconButton::Style::round` / `roundAccent` for the
+  transport. Knobs: white body with a blue arc; faders: white rounded cap. Numbers use
+  `fonts::mono` / `monoMedium` (JetBrains Mono, OFL, in `resources/fonts`).
+- **Motion**: `ui::Tween` (Motion.h) runs a 60 Hz timer only while animating, cubic ease-out,
+  120-180 ms. During playback only the playhead and meters move (VBlank).
+- **Rack rows**: colour tab, `MuteLed` (click mutes, right-click solos), pan/vol knobs, route
+  pill, name, steps grouped by beat (`stepGap`/`beatGap`/`barGap`), a thin level bar after the
+  steps. **Mixer**: strips with number pill, pan, meter + fader, dB, mute/solo, name, colour
+  chip; the selected insert's effects sit in a well on the right: an `Inspector` constructed
+  with `followsMixer = true` (shows `getMixerCursor()`, a click selects that track; it doesn't
+  rebuild while the cursor is unchanged, so a clicked slot isn't deleted mid-click).
+- **Sample browser**: folder rows show `SampleLibrary::getFileCount` (cached, cleared on
+  re-index); file rows show `music::keyFromFileName` as a chip (the key the file name states;
+  a bare capital letter counts only with a tempo-like number); the preview bar at the bottom
+  shows `SamplePreview::getProgress`, repainting at 20 Hz only while a preview plays.
+- **Dialogs** fill with `c.panel` (white), not the window grey.
+
 ## Shortcuts
 
 `Ctrl` is `Cmd` on the Mac (`ModifierKeys::commandModifier`).
@@ -425,7 +463,8 @@ Typing keyboard: bottom row `Z S X D C V G B H N J M , L . ; /`, top row
 
 ## Settings keys
 
-All in Tracktion's settings file, prefixed `tune.`: `appearance`, `accent`, `showBrowser`,
+All in Tracktion's settings file, prefixed `tune.`: `daylight.appearance` (was `appearance` before
+v0.9, so everyone starts in light once), `accent`, `showBrowser`,
 `showInspector`, `windowState`, `window.*`, `recentFiles`, `lastProjectFolder`,
 `typingKeyboard`, `typingKeyboardOctave`, `pane.<playlist|rack|pianoRoll>.shown`, `pane.<...>.weight`,
 `pane.<...>.detached`, `pane.<...>.window`, `pianoRoll.snap`, `playlist.snap`, `export.sampleRate`,

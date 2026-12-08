@@ -151,4 +151,77 @@ inline double secondsPerBar (double bpm, int numerator, int denominator)
     return 60.0 / bpm * numerator * (4.0 / denominator);
 }
 
+/**
+    The musical key a sample's file name states, as sample packs write it ("Loop_120_Am",
+    "Pad F# minor", "Bass_Cmaj_90", "Chords - Ebmin"), normalised to "Am", "F#m", "C", "Ebm".
+    A bare capital letter (Bass_C_120) counts only when the name also has a tempo-like
+    number, so "Kick A" isn't read as A. Empty when the name doesn't say.
+*/
+inline juce::String keyFromFileName (const juce::String& name)
+{
+    juce::StringArray tokens;
+    tokens.addTokens (name.replaceCharacters ("_-.()[]{},+", "           "), " ", {});
+    tokens.removeEmptyStrings();
+
+    bool hasTempo = false;
+    for (auto& t : tokens)
+    {
+        const auto digits = t.retainCharacters ("0123456789");
+        hasTempo = hasTempo || (digits.length() == t.length() - (t.endsWithIgnoreCase ("bpm") ? 3 : 0)
+                                && digits.getIntValue() >= 50 && digits.getIntValue() <= 220);
+    }
+
+    for (int i = 0; i < tokens.size(); ++i)
+    {
+        auto t = tokens[i];
+        const auto letter = t[0];
+
+        if (juce::String ("ABCDEFGabcdefg").indexOfChar (letter) < 0)
+            continue;
+
+        int pos = 1;
+        juce::String accidental;
+
+        if (t[pos] == '#' || t[pos] == 'b')
+        {
+            // "b" after the letter is a flat only if something key-like follows or it ends there.
+            accidental = juce::String::charToString (t[pos]);
+            ++pos;
+        }
+
+        const auto rest = t.substring (pos);
+        const auto restLower = rest.toLowerCase();
+        const auto next = tokens[i + 1].toLowerCase();
+        bool minor = false, explicitQuality = false;
+
+        if (rest.isEmpty())
+        {
+            if (next == "minor" || next == "min")         { minor = true; explicitQuality = true; }
+            else if (next == "major" || next == "maj")    { explicitQuality = true; }
+        }
+        else if (rest == "m" || restLower == "min" || restLower == "minor")   { minor = true; explicitQuality = true; }
+        else if (restLower == "maj" || restLower == "major" || rest == "M")   { explicitQuality = true; }
+        else
+        {
+            continue;   // a word that starts with a note letter ("Bass", "Dry", "Ebony")
+        }
+
+        const bool upper = juce::CharacterFunctions::isUpperCase (letter);
+
+        // A lower-case letter needs an accidental or a stated quality; a bare capital, a tempo.
+        if (! upper && ! explicitQuality && accidental.isEmpty())
+            continue;
+
+        if (upper && ! explicitQuality && accidental.isEmpty() && ! hasTempo)
+            continue;
+
+        if (! upper && ! explicitQuality)
+            continue;
+
+        return juce::String::charToString (juce::CharacterFunctions::toUpperCase (letter)) + accidental + (minor ? "m" : "");
+    }
+
+    return {};
+}
+
 } // namespace tune::music

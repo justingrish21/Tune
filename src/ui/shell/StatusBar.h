@@ -6,8 +6,9 @@
 namespace tune::ui
 {
 /**
-    The strip along the bottom: project save state, plugin scan progress, the audio device,
-    and what the computer keyboard is playing (click it to turn the typing keyboard on or off).
+    The strip along the bottom: what's playing and what the computer keyboard plays (click it
+    to turn the typing keyboard on or off) on the left; plugin scan progress and the audio
+    device's sample rate, buffer and latency on the right.
 */
 class StatusBar  : public juce::Component,
                    public juce::TooltipClient,
@@ -27,10 +28,10 @@ public:
 private:
     Session& session;
     ComputerKeyboard& keyboard;
-    juce::String projectText, deviceText, keyboardText, scanText, flashText;
+    juce::String playingText, deviceText, deviceName, keyboardText, scanText, flashText;
     juce::uint32 flashUntil = 0;
-    bool edited = false;
-    juce::Rectangle<int> keyboardArea;
+    int playState = 0;   // stopped, playing, recording
+    juce::Rectangle<int> keyboardArea, deviceArea;
 
     void timerCallback() override;
     void update();
