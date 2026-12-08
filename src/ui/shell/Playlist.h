@@ -120,11 +120,11 @@ private:
     static constexpr int laneHeight = 46;
 
     juce::Array<int> selection;                     // placement ids
-    juce::Array<te::EditItemID> audioSelection;     // audio clips
+    juce::Array<te::EditItemID> audioSelection;     // audio and automation clips
 
-    /// A copied clip: a pattern placement, or an audio clip (copied from the clip, which
-    /// must still exist when pasted).
-    struct ClipData { int pattern, lane; double start, length; te::EditItemID audio; };
+    /// A copied clip: a pattern placement, an audio clip (copied from the clip, which must
+    /// still exist when pasted) or an automation clip (of an automation channel).
+    struct ClipData { int pattern, lane; double start, length; te::EditItemID audio, automationTrack; };
     static std::vector<ClipData>& clipboard();
 
     // Where a dragged file would land (drawn as a ghost), while dragging over.
@@ -145,7 +145,7 @@ private:
     int yToLane (float y) const             { return juce::jlimit (0, Project::maxLanes - 1, (int) std::floor ((y + (float) viewY) / laneHeight)); }
     double timeToBeat (te::TimePosition) const;
     juce::Rectangle<float> clipBounds (const Project::Placement&) const;
-    juce::Rectangle<float> clipBounds (te::WaveAudioClip&) const;
+    juce::Rectangle<float> clipBounds (te::Clip&) const;   // an audio or automation clip
 
     bool isSelected (int id) const          { return selection.contains (id); }
     bool isSelected (const te::Clip& c) const { return audioSelection.contains (c.itemID); }

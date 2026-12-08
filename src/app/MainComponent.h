@@ -15,6 +15,7 @@
 #include "ui/panels/PanelWindow.h"
 #include "ui/design/Theme.h"
 #include "ui/design/PanelChrome.h"
+#include "ui/controls/ParameterMenu.h"
 
 namespace tune
 {
@@ -30,6 +31,7 @@ class MainComponent  : public juce::Component,
                        public juce::MenuBarModel,
                        public juce::DragAndDropContainer,
                        public AppActions,
+                       public ui::ParameterActions,
                        private Session::Listener,
                        private juce::FocusChangeListener,
                        private juce::Timer
@@ -69,6 +71,9 @@ public:
     void showChannelRack() override;
     void flash (const juce::String&) override;
     void runCommand (int commandID) override    { commandManager.invokeDirectly (commandID, true); }
+
+    // ParameterActions (right-click on a knob or fader)
+    void addParameterMenuItems (juce::PopupMenu&, te::AutomatableParameter&) override;
 
 private:
     Session& session;

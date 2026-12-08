@@ -154,6 +154,7 @@ int Project::addPattern()
     p.setProperty (ids::colour, getChannelPalette()[(id - 1) % getChannelPalette().size()].toString(), nullptr);
     p.setProperty (ids::bars, defaultPatternBars, nullptr);
     patternsState.appendChild (p, um);
+    syncAutomationPatternCopies();
 
     setCurrentPattern (id);
     return id;
@@ -188,6 +189,7 @@ int Project::clonePattern (int sourceId)
             if (auto* to = getOrCreatePatternClip (*track, id))
                 to->getSequence().copyFrom (from->getSequence(), um);
 
+    syncAutomationPatternCopies();
     setCurrentPattern (id);
     return id;
 }
@@ -223,6 +225,7 @@ void Project::deletePattern (int id)
     }
 
     patternsState.removeChild (p, um);
+    syncAutomationPatternCopies();
 }
 
 //==============================================================================
@@ -292,6 +295,35 @@ void Project::syncTimeline()
         {
             if (! clip.hasType (te::IDs::MIDICLIP))
                 continue;
+
+            if (clip.hasProperty (ids::tuneAutoClip) || clip.hasProperty (ids::tuneAutoPattern))
+            {
+                // Automation: a song clip at its start, as long as the curve; a pattern copy at
+                // its pattern's slot, cut to the pattern.
+                auto& tempo = edit->tempoSequence;
+                const auto curveLength = te::BeatDuration::fromBeats (juce::jmax (0.0625, (double) track.getProperty (ids::tuneAutoLength, getBeatsPerBar())));
+                te::TimeRange range;
+
+                if (clip.hasProperty (ids::tuneAutoClip))
+                {
+                    const auto start = te::BeatPosition::fromBeats (juce::jmax (0.0, (double) clip[ids::tuneAutoStart]));
+                    range = { tempo.toTime (start), tempo.toTime (start + curveLength) };
+                }
+                else if (auto slot = slots.find ((int) clip[ids::tuneAutoPattern]); slot != slots.end())
+                {
+                    const auto end = tempo.toTime (tempo.toBeats (slot->second.getStart()) + curveLength);
+                    range = { slot->second.getStart(), juce::jmin (end, slot->second.getEnd()) };
+                }
+                else
+                {
+                    continue;
+                }
+
+                setIfDifferent (clip, te::IDs::start, range.getStart().inSeconds());
+                setIfDifferent (clip, te::IDs::length, range.getLength().inSeconds());
+                setIfDifferent (clip, te::IDs::offset, 0.0);
+                continue;
+            }
 
             if (clip.hasProperty (ids::tunePlacement))
             {

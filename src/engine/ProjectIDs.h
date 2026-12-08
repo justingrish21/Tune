@@ -56,4 +56,34 @@ namespace tune::ids
     inline const juce::Identifier GROUP ("GROUP");
     inline const juce::Identifier tuneGroup ("tuneGroup");
     inline const juce::Identifier shownGroup ("shownGroup");
+
+    // Automation (ProjectAutomation.cpp). On an automation channel's track: tuneAutomation (true),
+    // the parameter it moves (tuneAutoTarget: its plugin's item ID; tuneAutoParam: its paramID),
+    // the curve's length in beats (tuneAutoLength) and its points (a TUNEPOINTS child holding
+    // POINT children: b(eat), v(alue 0..1), c(urve)). On its clips: a song clip has tuneAutoClip,
+    // tuneLane and tuneAutoStart (beats); a pattern copy has tuneAutoPattern (the pattern id).
+    inline const juce::Identifier tuneAutomation ("tuneAutomation");
+    inline const juce::Identifier tuneAutoTarget ("tuneAutoTarget");
+    inline const juce::Identifier tuneAutoParam ("tuneAutoParam");
+    inline const juce::Identifier tuneAutoLength ("tuneAutoLength");
+    inline const juce::Identifier TUNEPOINTS ("TUNEPOINTS");
+    inline const juce::Identifier POINT ("POINT");
+    inline const juce::Identifier b ("b");
+    inline const juce::Identifier v ("v");
+    inline const juce::Identifier c ("c");
+    inline const juce::Identifier tuneAutoClip ("tuneAutoClip");
+    inline const juce::Identifier tuneAutoStart ("tuneAutoStart");
+    inline const juce::Identifier tuneAutoPattern ("tuneAutoPattern");
+
+    // Controller links (MIDI learn): TUNE/LINKS/LINK (midiChannel, controller, plugin, param).
+    inline const juce::Identifier LINKS ("LINKS");
+    inline const juce::Identifier LINK ("LINK");
+    inline const juce::Identifier midiChannel ("midiChannel");
+    inline const juce::Identifier controller ("controller");
+    inline const juce::Identifier plugin ("plugin");
+    inline const juce::Identifier param ("param");
+    inline const juce::Identifier role ("role");
+
+    // The project key (TUNE/projectKey: "Am", "F#"; see music::keyName).
+    inline const juce::Identifier projectKey ("projectKey");
 }

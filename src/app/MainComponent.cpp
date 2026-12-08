@@ -98,6 +98,7 @@ MainComponent::MainComponent (Session& s, juce::ApplicationCommandManager& cm, C
     startTimerHz (4);
 
     crash::setStateProvider ([this] { return describeStateForCrashReport(); });
+    ui::ParameterActions::set (this);
     juce::Desktop::getInstance().addFocusChangeListener (this);
 
     // Detached editors reopen once the main window is up.
@@ -142,6 +143,7 @@ juce::String MainComponent::describeStateForCrashReport() const
 
 MainComponent::~MainComponent()
 {
+    ui::ParameterActions::set (nullptr);
     crash::setStateProvider (nullptr);
     SamplerPlugin::editorFactory = nullptr;
     juce::Desktop::getInstance().removeFocusChangeListener (this);
@@ -678,16 +680,124 @@ void MainComponent::showExport()
         return;
     }
 
-    exportWindow = std::make_unique<ui::PanelWindow> ("Export WAV", std::make_unique<ui::ExportPanel> (session),
-                                                      session.engine().getSettings(), "tune.window.export",
-                                                      juce::Point<int> (460, 300));
-    exportWindow->setResizeLimits (420, 280, 900, 600);
+    exportWindow = std::make_unique<ui::PanelWindow> ("Export", std::make_unique<ui::ExportPanel> (session),
+                                                      session.engine().getSettings(), "tune.window.exportPack",
+                                                      juce::Point<int> (480, 470));
+    exportWindow->setResizeLimits (440, 440, 900, 700);
     exportWindow->onClose = [this] { exportWindow.reset(); };
 }
 
 void MainComponent::flash (const juce::String& message)
 {
     statusBar.flash (message);
+}
+
+void MainComponent::addParameterMenuItems (juce::PopupMenu& m, te::AutomatableParameter& param)
+{
+    auto* plugin = param.getPlugin();
+
+    if (plugin == nullptr)
+        return;
+
+    // Looked up again when chosen: the menu is async and the plugin may have gone.
+    const auto pluginID = plugin->itemID;
+    const auto paramID = param.paramID;
+    juce::Component::SafePointer<MainComponent> safeThis (this);
+
+    m.addItem (juce::PopupMenu::Item ("Create Automation Clip").setAction ([safeThis, pluginID, paramID]
+    {
+        if (safeThis == nullptr)
+            return;
+
+        auto& p = safeThis->session.project();
+        auto* target = p.findParameter (pluginID, paramID);
+
+        if (target == nullptr)
+            return;
+
+        // At the song position in song mode, else at the start, on the first empty lane.
+        const auto start = juce::jmax (0.0, p.getSongPlayBeat());
+        const auto snapped = std::floor (start / p.getBeatsPerBar()) * p.getBeatsPerBar();
+        juce::String error;
+        p.beginUndoStep();
+
+        if (p.createAutomation (*target, p.getFirstEmptyLane(), snapped, error) == nullptr)
+        {
+            safeThis->flash (error);
+            return;
+        }
+
+        safeThis->workspace.setShown (safeThis->playlist, true);
+        safeThis->flash ("Automation clip for " + p.describeParameter (*target));
+    }));
+
+    // MIDI learn: the next controller moved is linked to this parameter.
+    auto& p = session.project();
+    m.addSeparator();
+
+    if (p.getParameterBeingLinked() == &param)
+    {
+        m.addItem (juce::PopupMenu::Item ("Cancel Linking").setAction ([safeThis]
+        {
+            if (safeThis != nullptr)
+            {
+                safeThis->session.project().cancelLinkingController();
+                safeThis->flash ("Linking cancelled.");
+            }
+        }));
+    }
+    else
+    {
+        auto link = [safeThis, pluginID, paramID] (bool allProjects)
+        {
+            if (safeThis == nullptr)
+                return;
+
+            auto& proj = safeThis->session.project();
+
+            if (auto* target = proj.findParameter (pluginID, paramID))
+            {
+                proj.onControllerLinked = [safeThis] (const juce::String& message)
+                {
+                    if (safeThis != nullptr)
+                        safeThis->flash (message);
+                };
+
+                proj.beginUndoStep();
+                proj.startLinkingController (*target, allProjects);
+                safeThis->flash ("Move a knob or fader on your MIDI controller to link it to "
+                                 + proj.describeParameter (*target) + (allProjects ? " (every project)." : "."));
+            }
+        };
+
+        m.addItem (juce::PopupMenu::Item ("Link to Controller...").setAction ([link] { link (false); }));
+
+        if (p.canLinkForAllProjects (param))
+            m.addItem (juce::PopupMenu::Item ("Link to Controller (All Projects)...").setAction ([link] { link (true); }));
+    }
+
+    if (auto existing = p.getControllerLink (param))
+    {
+        const auto cc = existing->controller >= 0x10000 && existing->controller < 0x10080
+                          ? "CC " + juce::String (existing->controller - 0x10000)
+                          : "controller " + juce::String (existing->controller);
+
+        m.addItem (juce::PopupMenu::Item ("Unlink Controller (" + cc + (existing->allProjects ? ", all projects)" : ")"))
+                     .setAction ([safeThis, pluginID, paramID]
+        {
+            if (safeThis == nullptr)
+                return;
+
+            auto& proj = safeThis->session.project();
+
+            if (auto* target = proj.findParameter (pluginID, paramID))
+            {
+                proj.beginUndoStep();
+                proj.unlinkController (*target);
+                safeThis->flash ("Unlinked " + proj.describeParameter (*target) + ".");
+            }
+        }));
+    }
 }
 
 //==============================================================================
@@ -704,7 +814,8 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& ids)
                     fillEach2Steps, fillEach4Steps, fillEach8Steps, clearSteps, moveChannelUp, moveChannelDown,
                     groupSelectedChannels, showNextChannelGroup, routeSelectedChannels, routeEachChannel,
                     commands::addInsert, deleteInsert, routeToNewInsert, commands::freezeChannel, commands::bounceChannel,
-                    toggleRecord, togglePunch, toggleInputMonitoring, addAudioTrack, importAudio,
+                    toggleRecord, togglePunch, toggleInputMonitoring, cycleCountIn, toggleRecordMode, toggleQuantizeOnRecord,
+                    addAudioTrack, importAudio,
                     reverseAudio, followTempo, sliceAudioOnGrid, sliceAudioAtHits, sliceAudioToSampler,
                     pitchAudioUp, pitchAudioDown, gainAudioUp, gainAudioDown, nextTake, previousTake,
                     newPattern, clonePattern, renamePattern, deletePattern, nextPattern, previousPattern,
@@ -755,7 +866,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.addDefaultKeypress ('s', cmd | shift);
             break;
         case exportAudio:
-            info.setInfo ("Export WAV...", "Render the song or the current pattern to a WAV file", "File", 0);
+            info.setInfo ("Export...", "Export the song or the current pattern as WAV, MP3 and stems", "File", 0);
             info.addDefaultKeypress ('r', cmd);
             break;
 
@@ -926,7 +1037,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
 
         case toggleRecord:
-            info.setInfo ("Record", "Record the audio input into the armed audio track (a new one if none is armed), from the play position", "Audio", 0);
+            info.setInfo ("Record", "With an audio track armed, record the audio input into it from the play position; otherwise record notes into the selected channel's pattern", "Transport", 0);
             info.addDefaultKeypress ('r', alt);
             info.setTicked (p.isRecording());
             break;
@@ -940,6 +1051,26 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Monitor Input", "Hear the audio input through the armed track while it's armed", "Audio", 0);
             info.addDefaultKeypress ('i', alt);
             info.setTicked (p.isMonitoringInput());
+            break;
+        case cycleCountIn:
+        {
+            const auto bars = p.getCountInBars();
+            info.setInfo (bars == 0 ? "Count-In: Off" : bars == 1 ? "Count-In: 1 Bar" : "Count-In: 2 Bars",
+                          "Bars of metronome clicks before recording notes starts (off, 1, 2)", "Transport", 0);
+            info.addDefaultKeypress ('c', cmd | alt);
+            info.setTicked (bars > 0);
+            info.setActive (! p.isRecording());
+            break;
+        }
+        case toggleRecordMode:
+            info.setInfo ("Replace Notes When Recording", "Recording notes replaces the pattern's notes (when off, it adds to them: overdub)", "Transport", 0);
+            info.addDefaultKeypress ('o', cmd | alt);
+            info.setTicked (p.getMidiRecordMode() == Project::MidiRecordMode::replace);
+            break;
+        case toggleQuantizeOnRecord:
+            info.setInfo ("Quantize When Recording", "Move recorded notes to the nearest step", "Transport", 0);
+            info.addDefaultKeypress ('q', cmd | alt);
+            info.setTicked (p.isQuantizeOnRecord());
             break;
         case addAudioTrack:
             info.setInfo ("Add Audio Track", "Add an empty audio track, armed for recording", "Audio", 0);
@@ -1466,12 +1597,35 @@ bool MainComponent::perform (const InvocationInfo& info)
         case toggleRecord:
             if (p.isRecording())
             {
+                auto* notesInto = p.getMidiRecordingChannel();
                 p.stopRecording();
-                flash ("Recorded into " + (p.getArmedTrack() != nullptr ? p.getArmedTrack()->getName() : juce::String ("the playlist")) + ".");
+                flash (notesInto != nullptr ? "Recorded notes into " + notesInto->getName() + "."
+                                            : "Recorded into " + (p.getArmedTrack() != nullptr ? p.getArmedTrack()->getName() : juce::String ("the playlist")) + ".");
             }
             else
             {
                 juce::String error;
+
+                // FL's record: notes into the selected channel's pattern, unless an audio track
+                // is armed (then its audio input). With neither, a new audio track is armed.
+                if (p.getArmedTrack() == nullptr && p.getSelectedChannel() != nullptr && p.getInstrument (*p.getSelectedChannel()) != nullptr)
+                {
+                    if (p.startMidiRecording (error))
+                    {
+                        const auto bars = p.getCountInBars();
+                        flash ("Recording notes into " + p.getSelectedChannel()->getName() + ", "
+                               + p.getPatternName (p.getCurrentPattern())
+                               + (p.getMidiRecordMode() == Project::MidiRecordMode::replace ? " (replace" : " (overdub")
+                               + (p.isQuantizeOnRecord() ? ", quantized" : "")
+                               + (bars > 0 ? ", " + juce::String (bars) + (bars == 1 ? " bar" : " bars") + " count-in)." : ")."));
+                    }
+                    else
+                    {
+                        session.showError ("Couldn't record", error);
+                    }
+
+                    break;
+                }
 
                 // Nothing armed: record into a new audio track (FL arms one for you too).
                 if (p.getArmedTrack() == nullptr)
@@ -1494,6 +1648,26 @@ bool MainComponent::perform (const InvocationInfo& info)
                 else
                     session.showError ("Couldn't record", error);
             }
+            break;
+        case cycleCountIn:
+        {
+            p.setCountInBars ((p.getCountInBars() + 1) % 3);
+            const auto bars = p.getCountInBars();
+            flash (bars == 0 ? "No count-in." : "Count-in: " + juce::String (bars) + (bars == 1 ? " bar." : " bars."));
+            commandManager.commandStatusChanged();
+            break;
+        }
+        case toggleRecordMode:
+            p.setMidiRecordMode (p.getMidiRecordMode() == Project::MidiRecordMode::replace ? Project::MidiRecordMode::overdub
+                                                                                            : Project::MidiRecordMode::replace);
+            flash (p.getMidiRecordMode() == Project::MidiRecordMode::replace ? "Recording notes replaces the pattern's notes."
+                                                                              : "Recording notes adds to the pattern (overdub).");
+            commandManager.commandStatusChanged();
+            break;
+        case toggleQuantizeOnRecord:
+            p.setQuantizeOnRecord (! p.isQuantizeOnRecord());
+            flash (p.isQuantizeOnRecord() ? "Recorded notes snap to steps." : "Recorded notes keep their timing.");
+            commandManager.commandStatusChanged();
             break;
         case togglePunch:
             p.setPunchEnabled (! p.isPunchEnabled());
@@ -1670,6 +1844,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         case 2:
             m.addCommandItem (&commandManager, playStop);
             m.addCommandItem (&commandManager, toggleRecord);
+            m.addCommandItem (&commandManager, cycleCountIn);
+            m.addCommandItem (&commandManager, toggleRecordMode);
+            m.addCommandItem (&commandManager, toggleQuantizeOnRecord);
             m.addSeparator();
             m.addCommandItem (&commandManager, toggleSongMode);
             m.addCommandItem (&commandManager, toggleLoop);

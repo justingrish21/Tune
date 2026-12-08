@@ -19,11 +19,13 @@ add_library(tune_core STATIC
     engine/ProjectIDs.h         engine/ProjectPatterns.cpp engine/ProjectPlaylist.cpp
     engine/ProjectMixer.cpp
     engine/ProjectAudio.cpp
+    engine/ProjectAutomation.cpp
+    engine/ExportPack.h         engine/ExportPack.cpp
     engine/Autosave.h           engine/Autosave.cpp
     engine/LiveInput.h          engine/LiveInput.cpp)
 
 target_include_directories(tune_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(tune_core PUBLIC tune_deps PRIVATE tune_warnings)
+target_link_libraries(tune_core PUBLIC tune_deps PRIVATE tune_warnings tune_lame)
 set_target_properties(tune_core PROPERTIES FOLDER "Tune")
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/app/Main.cpp")

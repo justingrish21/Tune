@@ -279,7 +279,10 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
   clicks, Alt on keys), and injected right-clicks can close menus early. If a UI step fails
   only because of the test environment, cover the logic with an engine test and put the
   step on the Mac checklist instead of debugging it. PowerShell `keybd_event`/`mouse_event`
-  delivers real modifiers (physical pixels ≈ screenshot × 1.32 at the 0.6-scale frame).
+  delivers real modifiers. Click coordinates are in the screenshot's *coordinate frame*
+  (1456x819 here), not the pixels of a scaled-down image: at scale 0.6 divide image positions
+  by 0.6. Logical screen points = frame × 1.0549 (the screen is 1536x864 at 125%). A click
+  that "does nothing" is usually a wrong frame, not a hung app.
 - App icon: `resources/AppIcon.svg` is the only source. `juce_add_gui_app(ICON_BIG ...)` makes
   the Mac .icns and the Windows .ico from it at build time, and the About window draws it
   from binary data. Keep it to what JUCE's SVG parser reads (paths, gradients, opacity).
@@ -357,6 +360,57 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 - Real-plugin render test: `tune_tests "[external]"` loads Surge XT (or the VST3 in
   `TUNE_TEST_INSTRUMENT`), plays a note offline and checks the output isn't silent. Hidden
   from the default run and CI, which have no plugins installed.
+- Automation (`ProjectAutomation.cpp`, v0.10): right-click a knob or fader (`ui::showParameterMenu`,
+  items from `MainComponent::addParameterMenuItems`, the `ui::ParameterActions`) → Create
+  Automation Clip. An automation channel is an audio track marked `tuneAutomation` (shown in
+  the rack after audio tracks: rename, colour, group, mute, delete; not selectable). Its
+  points (0..1, with a curve per segment) live in `TUNEPOINTS`; the song clip (`tuneAutoClip`,
+  lane, start) and a copy per pattern (`tuneAutoPattern`) are MIDI clips carrying a Tracktion
+  `AutomationCurveModifier` absolute curve written from the points. Tracktion skips empty
+  curves, so a muted automation channel writes empty curves (mute and curves change together,
+  undoably). Pattern slots start a bar after *any* song content (placements, audio and
+  automation clips). `getAutomationShape` evaluates the curve with a standalone
+  `te::AutomationCurve` (the playlist draws and bends with it), in normalised space.
+  Playlist: click the curve to add a point, drag points (clamped between neighbours), drag a
+  segment's bend handle, drag the clip's right edge for length, right-click a point to delete.
+- MIDI recording (v0.10, `startMidiRecording`): with no audio track armed, Record records
+  notes into the selected channel's current pattern (pattern mode, looping, from the slot
+  start). Count-in (`edit->setCountInMode`, 0-2 bars), overdub/replace and quantize-on-record
+  are settings (`tune.record.countIn`, `.mode`, `.quantize`; Transport menu). Tracktion
+  merges each loop pass into the first MIDI clip overlapping the loop (`mergeRecordings`),
+  which is the pattern's clip; `beginMidiTake` snapshots the notes and `endMidiTake` treats
+  the rest as the take (quantize the starts to the step, replace drops the old notes only if
+  something was played), then `propagatePatternNotes`. Stopping holds an
+  `UndoTransactionInhibitor` like audio recording.
+- MIDI learn (controller links, v0.10): Tracktion parses CCs on each MIDI input and calls
+  `ParameterControlMappings::sendChange` on the *focused* Edit (`UIBehaviour::getLastFocusedEdit`:
+  `BasicUIBehaviour::focusedEdit`, which Project sets). The patch
+  `tracktion-controller-hook.patch` adds `onControllerMoved`, which Project takes
+  (`handleControllerMove`). Controller numbers are Tracktion's (0x10000 + CC). Project links:
+  `TUNE/LINKS/LINK` (midiChannel, controller, plugin item ID, param), undoable. Links for all
+  projects: settings `tune.controllerLinks` (XML), naming a role instead of a plugin: master
+  (volume/pan), channel (the *selected* channel's volume/pan) or instrument (the selected
+  channel's instrument, same plugin type and param ID). A move goes through
+  `AutomatableParameter::midiControllerMoved`.
+- Export pack (`ExportPack`, v0.10): one dialog writes the mix as WAV and/or MP3 and a WAV
+  stem per insert into a remembered folder, named `Project::getExportBaseName()`
+  ("<name> - <bpm> BPM - <key>"); stems go in "<name> Stems". Jobs run one after another
+  (`Project::exportAudio`, then LAME on a thread of its own). A stem
+  (`Project::getStems`) is an insert rendered alone (`tracksToDo` = the insert; Tracktion
+  pulls in the tracks routed to it), or "Master" for channels routed straight to the master,
+  without the master's plugins and fader. An insert reached only through sends gets no stem.
+  MP3 needs 44.1/48 kHz, so at 88.2/96 kHz the mix is rendered again at half the rate to a
+  temp file. LAME 3.100 (LGPL) is built from source by `cmake/Dependencies.cmake` with Tune's
+  `cmake/lame/config.h`. Tracktion's render writer doesn't truncate an existing file, so
+  `exportAudio` deletes the target first (re-exporting used to leave the old audio).
+- MIDI devices: Tracktion builds its MIDI device list on a timer after each rescan, so
+  `TuneEngine` enables the typing-keyboard and "All MIDI Ins" devices (monitor on) from its
+  `te::DeviceManager` change callback (`enableMidiDevices`), not at startup. The patch
+  `tracktion-midi-first-scan.patch` fixes Tracktion cancelling the first scan when its saved
+  scan interval is 0 (it saves 0 after one slow scan), which left no MIDI devices at all.
+- Project key (`getKey`/`setKey`, `TUNE/projectKey`, undoable): written like the browser's
+  key chips ("Am", "F#"; `music::keyName`/`parseKey`). `detectKey` runs Krumhansl-Kessler on
+  every pattern's melodic notes (a channel whose notes share one pitch is a drum).
 
 ## Daylight (the design, v0.9)
 
@@ -403,7 +457,7 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | Play / Stop | Space |
 | Pattern / song mode | Alt+L |
 | Loop song (song mode) / Metronome | Ctrl+L / Ctrl+M |
-| Export WAV | Ctrl+R |
+| Export (WAV, MP3, stems) | Ctrl+R |
 | Add instrument | Ctrl+Shift+A |
 | Delete channel | Ctrl+Delete (or Delete in the channel list) |
 | Rename channel | F2 |
@@ -436,7 +490,9 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | Route selected channel to a new insert | Ctrl+Shift+L |
 | Mixer: select previous / next strip, rename, delete insert | Left / Right, double-click the name, Delete |
 | Freeze (or unfreeze) channel / Bounce pattern to sampler | Alt+Shift+F / Alt+Shift+B |
-| Record / Punch in-out / Monitor input | Alt+R / Alt+P / Alt+I |
+| Record (notes into the selected channel, or audio into the armed track) / Punch in-out / Monitor input | Alt+R / Alt+P / Alt+I |
+| Count-in (off, 1, 2 bars) / Replace or overdub notes / Quantize when recording | Ctrl+Alt+C / Ctrl+Alt+O / Ctrl+Alt+Q |
+| Knob or fader: create automation clip, link to MIDI controller | right-click |
 | Add audio track / Import audio | Ctrl+Shift+T / Ctrl+Shift+E |
 | Selected audio clips: reverse / follow tempo | Alt+Shift+R / Alt+Shift+T |
 | Selected audio clips: pitch up / down a semitone | Alt+Shift+Up / Alt+Shift+Down |
@@ -468,7 +524,7 @@ v0.9, so everyone starts in light once), `accent`, `showBrowser`,
 `showInspector`, `windowState`, `window.*`, `recentFiles`, `lastProjectFolder`,
 `typingKeyboard`, `typingKeyboardOctave`, `pane.<playlist|rack|pianoRoll>.shown`, `pane.<...>.weight`,
 `pane.<...>.detached`, `pane.<...>.window`, `pianoRoll.snap`, `playlist.snap`, `export.sampleRate`,
-`export.bitDepth`, `export.folder`, `window.export`, `firstScanDone`, `midiInputsInitialised`,
+`export.bitDepth`, `export.folder`, `export.wav`, `export.mp3`, `export.mp3Kbps`, `export.stems`, `window.exportPack`, `record.mode`, `record.quantize`, `record.countIn`, `controllerLinks`, `firstScanDone`, `midiInputsInitialised`,
 `audioDefaultsApplied`, `reopeningProject`, `browser.tab`, `samples.folders`, `samples.favourites`, `samples.openness`,
 `pianoRoll.tool`, `pianoRoll.ghostNotes`, `pane.mixer.*`, plus PluginCatalog's favourites,
 disabled plugins and custom folders.

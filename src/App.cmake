@@ -51,6 +51,7 @@ target_sources(Tune PRIVATE
     ui/controls/SearchField.h       ui/controls/SearchField.cpp
     ui/controls/ColourMenu.h        ui/controls/ColourMenu.cpp
     ui/controls/SegmentedControl.h  ui/controls/SegmentedControl.cpp
+    ui/controls/ParameterMenu.h  ui/controls/ParameterMenu.cpp
 
     ui/shell/TransportBar.h         ui/shell/TransportBar.cpp
     ui/shell/StatusBar.h            ui/shell/StatusBar.cpp

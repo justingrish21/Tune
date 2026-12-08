@@ -5,6 +5,7 @@
 #include "engine/Project.h"
 #include "ui/controls/Knob.h"
 #include "ui/design/Theme.h"
+#include "ui/controls/ParameterMenu.h"
 #include "ui/design/Fonts.h"
 
 namespace tune::ui
@@ -222,6 +223,7 @@ namespace
                                         [p, m] (float v) { return p->valueToString (m.from0to1 (v)); },
                                         m.to0to1 (p->getDefaultValue().value_or (p->getCurrentValue())));
             control.knob.bipolar = bipolar;
+            control.knob.onPopupMenu = [knob = &control.knob, param] { showParameterMenu (*knob, *param); };
             control.knob.setTooltip (p->getParameterName());
             return control;
         }

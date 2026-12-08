@@ -17,6 +17,14 @@ class BasicUIBehaviour  : public te::UIBehaviour
 {
 public:
     void runTaskWithProgressBar (te::ThreadPoolJobWithProgress&) override;
+
+    // Tracktion sends MIDI controller moves to the focused Edit's controller mappings, where
+    // Tune's controller links take them (Project::handleControllerMove). The open project
+    // sets this while it exists.
+    te::Edit* getCurrentlyFocusedEdit() override    { return focusedEdit; }
+    te::Edit* getLastFocusedEdit() override         { return focusedEdit; }
+
+    te::Edit* focusedEdit = nullptr;
 };
 
 /**
@@ -80,6 +88,7 @@ private:
     std::unique_ptr<SampleLibrary> sampleLibrary;
 
     void setUpMidiDevices();
+    void enableMidiDevices(); // again whenever Tracktion rescans: its devices appear after a scan
     void applyFirstRunAudioDefaults();
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
 

@@ -1,0 +1,29 @@
+diff --git a/modules/tracktion_engine/model/automation/tracktion_ParameterControlMappings.cpp b/modules/tracktion_engine/model/automation/tracktion_ParameterControlMappings.cpp
+index 6a81cb0e187..fa9b56ae126 100644
+--- a/modules/tracktion_engine/model/automation/tracktion_ParameterControlMappings.cpp
++++ b/modules/tracktion_engine/model/automation/tracktion_ParameterControlMappings.cpp
+@@ -136,6 +136,9 @@ void ParameterControlMappings::handleAsyncUpdate()
+ 
+ void ParameterControlMappings::sendChange (int controllerID, float newValue, int channel)
+ {
++    if (onControllerMoved && onControllerMoved (controllerID, newValue, channel))
++        return;
++
+     const juce::ScopedLock sl (lock);
+ 
+     lastControllerID = controllerID;
+diff --git a/modules/tracktion_engine/model/automation/tracktion_ParameterControlMappings.h b/modules/tracktion_engine/model/automation/tracktion_ParameterControlMappings.h
+index a5fba129e37..53936f5f3a5 100644
+--- a/modules/tracktion_engine/model/automation/tracktion_ParameterControlMappings.h
++++ b/modules/tracktion_engine/model/automation/tracktion_ParameterControlMappings.h
+@@ -30,6 +30,10 @@ public:
+     //==============================================================================
+     /** called by the midi input devices when they get moved. */
+     void sendChange (int controllerID, float newValue, int channel);
++
++    /** Called first by sendChange (message thread) with every controller move: return true to
++        take the move, so the mappings here neither learn nor apply it. */
++    std::function<bool (int controllerID, float newValue, int channel)> onControllerMoved;
+     bool isParameterMapped (AutomatableParameter& param) const  { return parameters.contains (&param); }
+     bool getParameterMapping (AutomatableParameter&, int& channel, int& controllerID) const;
+     bool removeParameterMapping (AutomatableParameter&);

@@ -3,6 +3,7 @@
 #include "ProjectIDs.h"
 #include "TuneEngine.h"
 #include "PluginCatalog.h"
+#include "Music.h"
 
 namespace tune
 {
@@ -106,10 +107,23 @@ Project::Project (TuneEngine& e, std::unique_ptr<te::Edit> ed, juce::File f)
 
     edit->getTransport().ensureContextAllocated();
     edit->state.addListener (this);
+
+    // MIDI controller moves reach this Edit's mappings once it is the focused one.
+    edit->getParameterControlMappings().onControllerMoved = [this] (int controller, float value, int channel)
+    {
+        return handleControllerMove (controller, value, channel);
+    };
+
+    if (auto* b = dynamic_cast<BasicUIBehaviour*> (&edit->engine.getUIBehaviour()))
+        b->focusedEdit = edit.get();
 }
 
 Project::~Project()
 {
+    if (auto* b = dynamic_cast<BasicUIBehaviour*> (&edit->engine.getUIBehaviour()); b != nullptr && b->focusedEdit == edit.get())
+        b->focusedEdit = nullptr;
+
+    edit->getParameterControlMappings().onControllerMoved = nullptr;
     cancelPendingUpdate();
     edit->state.removeListener (this);
     edit->getTransport().stop (false, true);
@@ -269,8 +283,8 @@ void Project::stop()
 
 bool Project::canPlay() const
 {
-    // An empty song has nothing to play (and its bar would overlap the first pattern's slot).
-    return playMode == PlayMode::pattern || playlistState.getNumChildren() > 0;
+    // An empty song (no placements, audio or automation clips) has nothing to play.
+    return playMode == PlayMode::pattern || getSongLengthBeats() > 0.0;
 }
 
 void Project::togglePlay()
@@ -307,6 +321,51 @@ void Project::setBpm (double bpm)
 
     if (std::abs (bpm - getBpm()) > 1.0e-6)
         edit->tempoSequence.getTempo (0)->setBpm (bpm);
+}
+
+juce::String Project::getKey() const
+{
+    const auto k = music::parseKey (tuneState[ids::projectKey].toString());
+    return k.has_value() ? music::keyName (*k) : juce::String();
+}
+
+void Project::setKey (const juce::String& key)
+{
+    const auto k = music::parseKey (key);
+    const auto text = k.has_value() ? music::keyName (*k) : juce::String();
+
+    if (text != getKey())
+    {
+        if (text.isEmpty())
+            tuneState.removeProperty (ids::projectKey, &edit->getUndoManager());
+        else
+            tuneState.setProperty (ids::projectKey, text, &edit->getUndoManager());
+    }
+}
+
+juce::String Project::detectKey() const
+{
+    std::array<double, 12> weights {};
+
+    for (auto* channel : getChannels())
+        for (auto pattern : getPatternIds())
+            if (auto* clip = getPatternClip (*channel, pattern))
+            {
+                auto& notes = clip->getSequence().getNotes();
+
+                if (notes.isEmpty())
+                    continue;
+
+                const auto pitch = notes.getFirst()->getNoteNumber();
+                const bool drum = std::all_of (notes.begin(), notes.end(), [pitch] (auto* n) { return n->getNoteNumber() == pitch; });
+
+                if (! drum)
+                    for (auto* n : notes)
+                        weights[(size_t) (n->getNoteNumber() % 12)] += n->getLengthBeats().inBeats();
+            }
+
+    const auto k = music::estimateKey (weights);
+    return k.has_value() ? music::keyName (*k) : juce::String();
 }
 
 int Project::getTimeSigNumerator() const    { return edit->tempoSequence.getTimeSig (0)->numerator; }
@@ -359,7 +418,7 @@ juce::Array<te::AudioTrack*> Project::getChannels() const
     juce::Array<te::AudioTrack*> channels;
 
     for (auto* t : te::getAudioTracks (*edit))
-        if (! isInsert (*t) && ! isAudioTrack (*t))
+        if (! isInsert (*t) && ! isAudioTrack (*t) && ! isAutomationTrack (*t))
             channels.add (t);
 
     return channels;
@@ -1017,6 +1076,19 @@ static bool isAudioClipData (juce::ValueTree t)
     return false;
 }
 
+/// Inside an automation channel (its clips, their curves, its points), not the track itself.
+static bool isAutomationData (juce::ValueTree t)
+{
+    if (t.hasType (te::IDs::TRACK))
+        return false;
+
+    for (; t.isValid(); t = t.getParent())
+        if (t.hasType (te::IDs::TRACK))
+            return t.getProperty (ids::tuneAutomation, false);
+
+    return false;
+}
+
 bool Project::shouldIgnore (const juce::ValueTree& tree) const
 {
     return ignoreTreeChanges || isInputRouting (tree);
@@ -1072,6 +1144,16 @@ void Project::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Ident
         syncTimeline();
         notesDirty = true;
     }
+    else if (isAutomationData (tree)
+              || (tree.hasType (te::IDs::TRACK) && property == ids::tuneAutoLength))
+    {
+        // Automation clips are the song too (and their positions are derived).
+        if (property == ids::tuneAutoStart || property == ids::tuneLane || property == ids::tuneAutoPattern
+             || property == ids::tuneAutoLength || property == ids::tuneAutoClip)
+            syncTimeline();
+
+        playlistDirty = transportDirty = true;
+    }
     else if (tree.hasType (te::IDs::NOTE))
     {
         notesDirty = true;
@@ -1118,7 +1200,8 @@ void Project::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& chi
         syncTimeline();
         playlistDirty = transportDirty = true;
     }
-    else if (isAudioClipData (child) || isAudioClipData (parent))
+    else if (isAudioClipData (child) || isAudioClipData (parent) || isAutomationData (child) || isAutomationData (parent)
+              || (parent.hasType (te::IDs::TRACK) && (bool) parent.getProperty (ids::tuneAutomation, false)))
     {
         syncTimeline();
         playlistDirty = transportDirty = true;
@@ -1135,7 +1218,10 @@ void Project::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& chi
     {
         // Likewise a channel brought back by an undo, with its clips.
         if (child.hasType (te::IDs::TRACK))
+        {
             syncTimeline();
+            playlistDirty = transportDirty = true;   // its audio or automation clips
+        }
 
         structureDirty = true;
     }
@@ -1160,7 +1246,8 @@ void Project::valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree& c
         syncTimeline();
         playlistDirty = transportDirty = true;
     }
-    else if (isAudioClipData (child) || isAudioClipData (parent))
+    else if (isAudioClipData (child) || isAudioClipData (parent) || isAutomationData (child) || isAutomationData (parent)
+              || (parent.hasType (te::IDs::TRACK) && (bool) parent.getProperty (ids::tuneAutomation, false)))
     {
         syncTimeline();
         playlistDirty = transportDirty = true;

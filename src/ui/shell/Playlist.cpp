@@ -32,6 +32,26 @@ namespace
         return nullptr;
     }
 
+    te::Clip* findAutomationClip (Project& p, te::EditItemID id)
+    {
+        for (auto* c : p.getAutomationClips())
+            if (c->itemID == id)
+                return c;
+
+        return nullptr;
+    }
+
+    /// An audio or automation clip: what audioSelection holds.
+    te::Clip* findSongClip (Project& p, te::EditItemID id)
+    {
+        if (auto* c = findAudioClip (p, id))
+            return c;
+
+        return findAutomationClip (p, id);
+    }
+
+    te::AudioTrack& automationTrackOf (te::Clip& c)    { return *dynamic_cast<te::AudioTrack*> (c.getTrack()); }
+
     juce::String dot()   { return juce::String::fromUTF8 ("  \xc2\xb7  "); }
 
     /// The name strip's fill: the clip colour, darkened just enough for white text (cached).
@@ -188,6 +208,14 @@ public:
 
             if (g.clipRegionIntersects (r.getSmallestIntegerContainer().expanded (1)))
                 drawAudioClip (g, *audio, r);
+        }
+
+        for (auto* automation : p.getAutomationClips())
+        {
+            const auto r = owner.clipBounds (*automation);
+
+            if (g.clipRegionIntersects (r.getSmallestIntegerContainer().expanded (1)))
+                drawAutomationClip (g, *automation, r);
         }
 
         // What's being recorded, as it comes in.
@@ -573,7 +601,150 @@ public:
         drawClipOutline (g, body, colour, selected);
     }
 
-    bool isMouseOverClip (te::WaveAudioClip& clip) const
+    //==============================================================================
+    /** An automation clip: the name strip, then the curve over the body (filled below), its
+        points, and a bend handle in the middle of each sloping segment. */
+    static juce::Rectangle<float> curveArea (juce::Rectangle<float> r)
+    {
+        return r.reduced (1.0f, 2.0f).withTrimmedTop (titleHeight + 1.0f).reduced (0.0f, 4.0f);
+    }
+
+    static float valueToY (juce::Rectangle<float> area, float v)   { return area.getBottom() - v * area.getHeight(); }
+    static float yToValue (juce::Rectangle<float> area, float y)
+    {
+        return juce::jlimit (0.0f, 1.0f, (area.getBottom() - y) / juce::jmax (1.0f, area.getHeight()));
+    }
+
+    juce::Point<float> pointPosition (double clipStart, juce::Rectangle<float> area, const Project::AutomationPoint& pt) const
+    {
+        return { owner.beatToX (clipStart + pt.beat), valueToY (area, pt.value) };
+    }
+
+    /// The handle in the middle of segment i (from point i to i+1), if it can bend.
+    std::optional<juce::Point<float>> bendHandle (te::AudioTrack& track, double clipStart, juce::Rectangle<float> area,
+                                                  const juce::Array<Project::AutomationPoint>& points, int i) const
+    {
+        if (i < 0 || i + 1 >= points.size())
+            return {};
+
+        const auto& a = points.getReference (i);
+        const auto& b = points.getReference (i + 1);
+
+        if ((b.beat - a.beat) * owner.pixelsPerBeat < 16.0 || std::abs (a.value - b.value) < 0.01f)
+            return {};
+
+        const auto mid = (a.beat + b.beat) * 0.5;
+        const auto v = owner.project().getAutomationShape (track, mid, mid, 1);
+        return juce::Point<float> (owner.beatToX (clipStart + mid), valueToY (area, v.isEmpty() ? a.value : v.getFirst()));
+    }
+
+    void drawAutomationClip (juce::Graphics& g, te::Clip& clip, juce::Rectangle<float> r)
+    {
+        auto& p = owner.project();
+        auto& track = automationTrackOf (clip);
+        const auto colour = track.getColour();
+        const bool selected = owner.isSelected (clip);
+        const bool muted = track.isMuted (false);
+        const auto body = r.reduced (1.0f, 2.0f);
+        const auto title = drawClipBody (g, body, colour, selected);
+
+        if (body.getWidth() > 18.0f)
+        {
+            g.setColour (juce::Colours::white);
+            g.setFont (fonts::semibold (10.5f));
+            g.drawText (track.getName() + (muted ? dot() + "muted" : juce::String()),
+                        title.reduced (6.0f, 0.0f), juce::Justification::centredLeft, true);
+        }
+
+        // The curve, sampled every 2 px across the visible part, as Tracktion plays it.
+        const auto area = curveArea (r);
+        const auto start = p.getAutomationClipStart (clip);
+        const auto length = p.getAutomationLength (track);
+        const auto visible = r.getIntersection (g.getClipBounds().toFloat());
+
+        if (! visible.isEmpty() && area.getHeight() > 2.0f)
+        {
+            const auto x1 = visible.getX(), x2 = visible.getRight();
+            const auto b1 = juce::jlimit (0.0, length, owner.xToBeat (x1) - start);
+            const auto b2 = juce::jlimit (0.0, length, owner.xToBeat (x2) - start);
+            const int n = juce::jmax (2, (int) ((x2 - x1) / 2.0f) + 1);
+            const auto values = p.getAutomationShape (track, b1, b2, n);
+
+            if (values.size() == n)
+            {
+                juce::Path line;
+
+                for (int i = 0; i < n; ++i)
+                {
+                    const auto x = owner.beatToX (start + b1 + (b2 - b1) * i / (n - 1));
+                    const auto y = valueToY (area, values.getUnchecked (i));
+
+                    if (i == 0) line.startNewSubPath (x, y);
+                    else        line.lineTo (x, y);
+                }
+
+                const auto ink = muted ? colours().textTertiary : colour.interpolatedWith (colours().textPrimary, 0.35f);
+                auto fill = line;
+                fill.lineTo (line.getCurrentPosition().x, area.getBottom());
+                fill.lineTo (owner.beatToX (start + b1), area.getBottom());
+                fill.closeSubPath();
+                g.setColour (ink.withAlpha (0.18f));
+                g.fillPath (fill);
+                g.setColour (ink);
+                g.strokePath (line, juce::PathStrokeType (1.5f));
+            }
+        }
+
+        // Points and bend handles, once there's room for them.
+        if (body.getWidth() > 24.0f && area.getHeight() > 8.0f)
+        {
+            const auto points = p.getAutomationPoints (track);
+            const bool editing = selected || hoverClip == clip.itemID;
+
+            for (int i = 0; i < points.size(); ++i)
+            {
+                const auto pt = pointPosition (start, area, points.getReference (i));
+                const auto dot = juce::Rectangle<float> (7.0f, 7.0f).withCentre (pt);
+                g.setColour (juce::Colours::white);
+                g.fillEllipse (dot);
+                g.setColour (colour.darker (0.5f));
+                g.drawEllipse (dot, 1.2f);
+
+                if (editing)
+                {
+                    if (auto h = bendHandle (track, start, area, points, i))
+                    {
+                        g.setColour (colour.darker (0.3f).withAlpha (0.9f));
+                        g.drawEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre (*h), 1.2f);
+                    }
+                }
+            }
+
+            // The dragged point's value, in the parameter's own units.
+            if (dragMode == DragMode::point && autoDragClip == clip.itemID && juce::isPositiveAndBelow (dragPoint, points.size()))
+            {
+                if (auto* param = p.getAutomationParameter (track))
+                {
+                    const auto& pt = points.getReference (dragPoint);
+                    const auto text = param->valueToString (param->valueRange.convertFrom0to1 (pt.value)) + " " + param->getLabel();
+                    const auto pos = pointPosition (start, area, pt);
+                    g.setFont (fonts::monoMedium (10.5f));
+                    const auto box = juce::Rectangle<float> (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text.trim()) + 10.0f, 16.0f)
+                                         .withCentre (pos.translated (0.0f, pos.y - 20.0f < body.getY() ? 18.0f : -18.0f));
+                    g.setColour (colours().panel);
+                    g.fillRoundedRectangle (box, 4.0f);
+                    g.setColour (colours().border);
+                    g.drawRoundedRectangle (box, 4.0f, 1.0f);
+                    g.setColour (colours().textPrimary);
+                    g.drawText (text.trim(), box, juce::Justification::centred, false);
+                }
+            }
+        }
+
+        drawClipOutline (g, body, colour, selected);
+    }
+
+    bool isMouseOverClip (te::Clip& clip) const
     {
         return hoverClip == clip.itemID;
     }
@@ -581,6 +752,18 @@ public:
     //==============================================================================
     void mouseMove (const juce::MouseEvent& e) override
     {
+        if (auto* automation = automationAt (e.position))
+        {
+            setHover (automation->itemID);
+            const auto hit = automationHit (*automation, e.position);
+            setMouseCursor (hit.kind == AutoHit::edge ? juce::MouseCursor::LeftRightResizeCursor
+                            : hit.kind == AutoHit::bend ? juce::MouseCursor::UpDownResizeCursor
+                            : hit.kind == AutoHit::point ? juce::MouseCursor::PointingHandCursor
+                            : hit.kind == AutoHit::curve ? juce::MouseCursor::CrosshairCursor
+                                                          : juce::MouseCursor::DraggingHandCursor);
+            return;
+        }
+
         if (auto* audio = audioAt (e.position))
         {
             setHover (audio->itemID);
@@ -607,6 +790,9 @@ public:
         // Double-clicking empty space just places the current pattern (the first click did),
         // without opening the clip it placed.
         if (e.mods.isPopupMenu() || e.mods.isCommandDown() || e.mods.isShiftDown())
+            return;
+
+        if (automationAt (e.position) != nullptr)
             return;
 
         if (auto* audio = audioAt (e.position))
@@ -644,15 +830,22 @@ public:
             return;
         }
 
-        auto* audio = audioAt (e.position);
-        const auto hit = audio == nullptr ? clipAt (e.position) : Project::Placement();
+        auto* automation = automationAt (e.position);
+        auto* audio = automation == nullptr ? audioAt (e.position) : nullptr;
+        const auto hit = audio == nullptr && automation == nullptr ? clipAt (e.position) : Project::Placement();
 
-        if (e.mods.isCommandDown() || (hit.id == 0 && audio == nullptr && e.mods.isShiftDown()))
+        if (e.mods.isCommandDown() || (hit.id == 0 && audio == nullptr && automation == nullptr && e.mods.isShiftDown()))
         {
             dragMode = DragMode::select;
             bandStart = bandEnd = e.position;
             selectionBefore = e.mods.isShiftDown() ? owner.selection : juce::Array<int>();
             audioSelectionBefore = e.mods.isShiftDown() ? owner.audioSelection : juce::Array<te::EditItemID>();
+            return;
+        }
+
+        if (automation != nullptr)
+        {
+            automationMouseDown (*automation, e);
             return;
         }
 
@@ -759,6 +952,9 @@ public:
             case DragMode::trimEnd:     trimAudio (e.position.x); break;
             case DragMode::fadeIn:
             case DragMode::fadeOut:     fadeAudio (e.position.x); break;
+            case DragMode::point:       dragPointTo (e.position); break;
+            case DragMode::bend:        bendTo (e.position); break;
+            case DragMode::autoLength:  resizeAutomation (e.position.x); break;
             case DragMode::select:
             {
                 bandEnd = e.position;
@@ -774,6 +970,10 @@ public:
                     if (band.intersects (owner.clipBounds (*audio)))
                         newAudioSelection.addIfNotAlreadyThere (audio->itemID);
 
+                for (auto* automation : owner.project().getAutomationClips())
+                    if (band.intersects (owner.clipBounds (*automation)))
+                        newAudioSelection.addIfNotAlreadyThere (automation->itemID);
+
                 owner.selection = newSelection;
                 owner.audioSelection = newAudioSelection;
                 repaint();
@@ -786,12 +986,13 @@ public:
 
     void mouseUp (const juce::MouseEvent&) override
     {
-        if (dragMode == DragMode::select)
-            repaint();
+        if (dragMode == DragMode::select || dragMode == DragMode::point)
+            repaint();   // the band, or the dragged point's value label
 
         dragMode = DragMode::none;
         originals.clear();
         audioOriginals.clear();
+        autoOriginals.clear();
     }
 
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
@@ -816,7 +1017,7 @@ public:
     }
 
 private:
-    enum class DragMode { none, move, resize, select, erase, trimStart, trimEnd, fadeIn, fadeOut };
+    enum class DragMode { none, move, resize, select, erase, trimStart, trimEnd, fadeIn, fadeOut, point, bend, autoLength };
     enum class AudioZone { body, menu, trimStart, trimEnd, fadeIn, fadeOut };
 
     struct AudioOriginal { te::EditItemID id; int lane; double start; };
@@ -825,6 +1026,9 @@ private:
     DragMode dragMode = DragMode::none;
     std::vector<Project::Placement> originals;
     std::vector<AudioOriginal> audioOriginals;
+    std::vector<AudioOriginal> autoOriginals;      // automation clips: lane and start (beats)
+    te::EditItemID autoDragClip;
+    int dragPoint = -1;
     double anchorBeat = 0.0, anchorStart = 0.0, anchorEnd = 0.0;
     int anchorLane = 0;
     te::EditItemID audioDragClip, hoverClip;
@@ -844,7 +1048,7 @@ private:
         auto& p = owner.project();
 
         for (auto old : { hoverClip, id })
-            if (auto* c = findAudioClip (p, old))
+            if (auto* c = findSongClip (p, old))
                 repaint (owner.clipBounds (*c).getSmallestIntegerContainer().expanded (2));
 
         hoverClip = id;
@@ -870,6 +1074,214 @@ private:
                 return all[i];
 
         return nullptr;
+    }
+
+    //==============================================================================
+    te::Clip* automationAt (juce::Point<float> pos) const
+    {
+        const auto all = owner.project().getAutomationClips();
+
+        for (int i = all.size(); --i >= 0;)
+            if (owner.clipBounds (*all[i]).contains (pos))
+                return all[i];
+
+        return nullptr;
+    }
+
+    struct AutoHit
+    {
+        enum Kind { none, title, curve, point, bend, edge } kind = none;
+        int index = -1;
+    };
+
+    /// What's under the mouse in an automation clip: its right edge (length), a point, a bend
+    /// handle, the name strip (move the clip) or the curve area (add a point).
+    AutoHit automationHit (te::Clip& clip, juce::Point<float> pos) const
+    {
+        auto& p = owner.project();
+        auto& track = automationTrackOf (clip);
+        const auto r = owner.clipBounds (clip);
+        const auto area = curveArea (r);
+
+        if (r.getWidth() > resizeEdge * 3.0f && pos.x >= r.getRight() - resizeEdge)
+            return { AutoHit::edge };
+
+        const auto start = p.getAutomationClipStart (clip);
+        const auto points = p.getAutomationPoints (track);
+        constexpr float grab = 6.0f;
+        AutoHit best;
+        float bestDistance = grab;
+
+        for (int i = 0; i < points.size(); ++i)
+        {
+            const auto d = pointPosition (start, area, points.getReference (i)).getDistanceFrom (pos);
+
+            if (d <= bestDistance)
+            {
+                best = { AutoHit::point, i };
+                bestDistance = d;
+            }
+        }
+
+        if (best.kind != AutoHit::none)
+            return best;
+
+        for (int i = 0; i + 1 < points.size(); ++i)
+            if (auto h = bendHandle (track, start, area, points, i); h && h->getDistanceFrom (pos) <= grab)
+                return { AutoHit::bend, i };
+
+        return { pos.y < area.getY() - 2.0f ? AutoHit::title : AutoHit::curve };
+    }
+
+    double snapToStep (double beat) const
+    {
+        const auto step = owner.project().getStepLength().inBeats();
+        return step > 0.0 ? std::round (beat / step) * step : beat;
+    }
+
+    void automationMouseDown (te::Clip& clip, const juce::MouseEvent& e)
+    {
+        auto& p = owner.project();
+        auto& track = automationTrackOf (clip);
+
+        if (e.mods.isShiftDown())
+        {
+            if (owner.isSelected (clip))  owner.audioSelection.removeFirstMatchingValue (clip.itemID);
+            else                          owner.audioSelection.add (clip.itemID);
+
+            repaint();
+            dragMode = DragMode::none;
+            return;
+        }
+
+        if (! owner.isSelected (clip))
+        {
+            owner.selection.clear();
+            owner.audioSelection = { clip.itemID };
+        }
+
+        repaint();
+        autoDragClip = clip.itemID;
+        const auto hit = automationHit (clip, e.position);
+
+        switch (hit.kind)
+        {
+            case AutoHit::edge:
+                dragMode = DragMode::autoLength;
+                return;
+
+            case AutoHit::point:
+                dragMode = DragMode::point;
+                dragPoint = hit.index;
+                return;
+
+            case AutoHit::bend:
+                dragMode = DragMode::bend;
+                dragPoint = hit.index;
+                return;
+
+            case AutoHit::curve:
+            {
+                // A new point where the click is (on a step), then drag it.
+                auto points = p.getAutomationPoints (track);
+                const auto area = curveArea (owner.clipBounds (clip));
+                const auto beat = juce::jlimit (0.0, p.getAutomationLength (track),
+                                                snapToStep (owner.xToBeat (e.position.x) - p.getAutomationClipStart (clip)));
+                int index = 0;
+
+                while (index < points.size() && points.getReference (index).beat <= beat)
+                    ++index;
+
+                points.insert (index, { beat, yToValue (area, e.position.y), 0.0f });
+                p.setAutomationPoints (track, points);
+                dragMode = DragMode::point;
+                dragPoint = index;
+                return;
+            }
+
+            case AutoHit::title:
+            case AutoHit::none:
+                break;
+        }
+
+        dragMode = DragMode::move;
+        startDrag (p.getAutomationClipStart (clip), Project::getAudioClipLane (clip), e.position);
+    }
+
+    void dragPointTo (juce::Point<float> pos)
+    {
+        auto& p = owner.project();
+        auto* clip = findAutomationClip (p, autoDragClip);
+
+        if (clip == nullptr)
+            return;
+
+        auto& track = automationTrackOf (*clip);
+        auto points = p.getAutomationPoints (track);
+
+        if (! juce::isPositiveAndBelow (dragPoint, points.size()))
+            return;
+
+        // Between its neighbours, so the order (and the undo step's shape) stays.
+        const auto lo = dragPoint > 0 ? points.getReference (dragPoint - 1).beat : 0.0;
+        const auto hi = dragPoint + 1 < points.size() ? points.getReference (dragPoint + 1).beat : p.getAutomationLength (track);
+        auto& pt = points.getReference (dragPoint);
+        pt.beat = juce::jlimit (lo, hi, snapToStep (owner.xToBeat (pos.x) - p.getAutomationClipStart (*clip)));
+        pt.value = yToValue (curveArea (owner.clipBounds (*clip)), pos.y);
+        p.setAutomationPoints (track, points);
+        repaint (owner.clipBounds (*clip).getSmallestIntegerContainer().expanded (2, 24));
+    }
+
+    /// Bends segment dragPoint so its middle passes the mouse's height.
+    void bendTo (juce::Point<float> pos)
+    {
+        auto& p = owner.project();
+        auto* clip = findAutomationClip (p, autoDragClip);
+
+        if (clip == nullptr)
+            return;
+
+        auto& track = automationTrackOf (*clip);
+        auto points = p.getAutomationPoints (track);
+
+        if (dragPoint < 0 || dragPoint + 1 >= points.size())
+            return;
+
+        const auto a = points[dragPoint], b = points[dragPoint + 1];
+        const auto target = yToValue (curveArea (owner.clipBounds (*clip)), pos.y);
+        const auto mid = (a.beat + b.beat) * 0.5;
+
+        // The middle's value with a given bend, by Tracktion's maths: monotonic in the bend,
+        // so a bisection finds the bend that puts it under the mouse.
+        auto middleWith = [&] (float bend)
+        {
+            te::AutomationCurve curve (p.getEdit(), te::AutomationCurve::TimeBase::beats);
+            curve.addPoint (te::BeatPosition::fromBeats (a.beat), a.value, bend, nullptr);
+            curve.addPoint (te::BeatPosition::fromBeats (b.beat), b.value, 0.0f, nullptr);
+            return curve.getValueAt (te::EditPosition (te::BeatPosition::fromBeats (mid)), a.value);
+        };
+
+        float lo = -1.0f, hi = 1.0f;
+        const bool rising = middleWith (hi) > middleWith (lo);
+
+        for (int i = 0; i < 24; ++i)
+        {
+            const auto m = (lo + hi) * 0.5f;
+
+            if ((middleWith (m) < target) == rising)  lo = m;
+            else                                      hi = m;
+        }
+
+        points.getReference (dragPoint).curve = (lo + hi) * 0.5f;
+        p.setAutomationPoints (track, points);
+    }
+
+    void resizeAutomation (float x)
+    {
+        auto& p = owner.project();
+
+        if (auto* clip = findAutomationClip (p, autoDragClip))
+            p.setAutomationLength (automationTrackOf (*clip), owner.snapRound (owner.xToBeat (x)) - p.getAutomationClipStart (*clip));
     }
 
     AudioZone audioZone (te::WaveAudioClip& clip, juce::Point<float> pos) const
@@ -914,6 +1326,12 @@ private:
                 audioOriginals.push_back ({ audio->itemID, Project::getAudioClipLane (*audio),
                                             owner.timeToBeat (audio->getPosition().getStart()) });
 
+        autoOriginals.clear();
+
+        for (auto* automation : p.getAutomationClips())
+            if (owner.isSelected (*automation))
+                autoOriginals.push_back ({ automation->itemID, Project::getAudioClipLane (*automation), p.getAutomationClipStart (*automation) });
+
         anchorBeat = owner.xToBeat (pos.x);
         anchorLane = lane;
         anchorStart = startBeat;
@@ -922,7 +1340,7 @@ private:
 
     void dragClips (juce::Point<float> pos, bool resizing)
     {
-        if (originals.empty() && audioOriginals.empty())
+        if (originals.empty() && audioOriginals.empty() && autoOriginals.empty())
             return;
 
         auto& p = owner.project();
@@ -962,6 +1380,13 @@ private:
             highest = juce::jmax (highest, o.lane);
         }
 
+        for (auto& o : autoOriginals)
+        {
+            earliest = juce::jmin (earliest, o.start);
+            lowest = juce::jmin (lowest, o.lane);
+            highest = juce::jmax (highest, o.lane);
+        }
+
         change = juce::jmax (change, -earliest);
         lanes = juce::jlimit (-lowest, Project::maxLanes - 1 - highest, lanes);
 
@@ -971,6 +1396,10 @@ private:
         for (auto& o : audioOriginals)
             if (auto* clip = findAudioClip (p, o.id))
                 p.moveAudioClip (*clip, o.lane + lanes, o.start + change);
+
+        for (auto& o : autoOriginals)
+            if (auto* clip = findAutomationClip (p, o.id))
+                p.moveAutomationClip (*clip, o.lane + lanes, o.start + change);
     }
 
     void trimAudio (float x)
@@ -1013,7 +1442,31 @@ private:
     {
         auto& p = owner.project();
 
-        if (auto* audio = audioAt (pos))
+        if (auto* automation = automationAt (pos))
+        {
+            // A point: just the point (and stop there); elsewhere the clip.
+            if (const auto hit = automationHit (*automation, pos); hit.kind == AutoHit::point)
+            {
+                auto& track = automationTrackOf (*automation);
+                auto points = p.getAutomationPoints (track);
+
+                if (points.size() > 1)
+                {
+                    points.remove (hit.index);
+                    p.setAutomationPoints (track, points);
+                }
+
+                dragMode = DragMode::none;
+            }
+            else
+            {
+                owner.audioSelection.removeFirstMatchingValue (automation->itemID);
+                p.removeAutomationClip (*automation);
+            }
+
+            repaint();
+        }
+        else if (auto* audio = audioAt (pos))
         {
             owner.audioSelection.removeFirstMatchingValue (audio->itemID);
             p.removeAudioClip (*audio);
@@ -1277,7 +1730,7 @@ juce::Rectangle<float> Playlist::clipBounds (const Project::Placement& placement
     return { x, laneToY (placement.lane), w, (float) laneHeight };
 }
 
-juce::Rectangle<float> Playlist::clipBounds (te::WaveAudioClip& clip) const
+juce::Rectangle<float> Playlist::clipBounds (te::Clip& clip) const
 {
     const auto pos = clip.getPosition();
     const auto x = beatToX (timeToBeat (pos.getStart()));
@@ -1294,7 +1747,7 @@ void Playlist::pruneSelection()
             selection.remove (i);
 
     for (int i = audioSelection.size(); --i >= 0;)
-        if (findAudioClip (p, audioSelection.getUnchecked (i)) == nullptr)
+        if (findSongClip (p, audioSelection.getUnchecked (i)) == nullptr)
             audioSelection.remove (i);
 }
 
@@ -1321,6 +1774,9 @@ void Playlist::selectAll()
     for (auto* c : project().getAudioClips())
         audioSelection.add (c->itemID);
 
+    for (auto* c : project().getAutomationClips())
+        audioSelection.add (c->itemID);
+
     grid->repaint();
 }
 
@@ -1339,8 +1795,13 @@ void Playlist::deleteSelected()
         p.removePlacement (id);
 
     for (auto id : doomedAudio)
-        if (auto* c = findAudioClip (p, id))
-            p.removeAudioClip (*c);
+        if (auto* c = findSongClip (p, id))
+        {
+            if (auto* wave = dynamic_cast<te::WaveAudioClip*> (c))
+                p.removeAudioClip (*wave);
+            else
+                p.removeAutomationClip (*c);
+        }
 
     grid->repaint();
 }
@@ -1360,6 +1821,10 @@ void Playlist::copySelected()
     for (auto* c : getSelectedAudioClips())
         board.push_back ({ 0, Project::getAudioClipLane (*c), timeToBeat (c->getPosition().getStart()), 0.0, c->itemID });
 
+    for (auto* c : project().getAutomationClips())
+        if (isSelected (*c))
+            board.push_back ({ 0, Project::getAudioClipLane (*c), project().getAutomationClipStart (*c), 0.0, {}, c->getTrack()->itemID });
+
     actions.flash (board.size() == 1 ? "Copied 1 clip." : "Copied " + juce::String ((int) board.size()) + " clips.");
 }
 
@@ -1368,7 +1833,7 @@ void Playlist::cutSelected()
     // Audio clips are copied by reference to the clip: keep them until pasted.
     copySelected();
 
-    if (audioSelection.isEmpty())
+    if (getSelectedAudioClips().isEmpty())
     {
         deleteSelected();
         return;
@@ -1386,6 +1851,21 @@ void Playlist::addClips (const std::vector<ClipData>& data, double offset)
 
     for (auto& d : data)
     {
+        if (d.automationTrack.isValid())
+        {
+            if (auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (p.getEdit(), d.automationTrack)))
+            {
+                if (auto* copy = p.addAutomationClip (*track, d.lane, d.start + offset))
+                    addedAudio.add (copy->itemID);
+            }
+            else
+            {
+                ++missing;
+            }
+
+            continue;
+        }
+
         if (d.audio.isValid())
         {
             if (auto* source = findAudioClip (p, d.audio))
@@ -1414,7 +1894,7 @@ void Playlist::addClips (const std::vector<ClipData>& data, double offset)
     audioSelection = addedAudio;
 
     if (missing > 0)
-        actions.flash (missing == 1 ? "A copied audio clip has been deleted since." : juce::String (missing) + " copied audio clips have been deleted since.");
+        actions.flash (missing == 1 ? "a copied audio or automation clip has been deleted since." : juce::String (missing) + " copied audio or automation clips have been deleted since.");
 
     grid->repaint();
 }
@@ -1455,6 +1935,17 @@ void Playlist::duplicate()
         }
     }
 
+    for (auto* c : project().getAutomationClips())
+    {
+        if (all || isSelected (*c))
+        {
+            const auto s = project().getAutomationClipStart (*c);
+            data.push_back ({ 0, Project::getAudioClipLane (*c), s, 0.0, {}, c->getTrack()->itemID });
+            start = juce::jmin (start, s);
+            end = juce::jmax (end, s + project().getAutomationLength (*dynamic_cast<te::AudioTrack*> (c->getTrack())));
+        }
+    }
+
     if (data.empty())
         return;
 
@@ -1483,6 +1974,10 @@ void Playlist::quantize()
     for (auto* c : p.getAudioClips())
         if (! onlySelected || isSelected (*c))
             p.moveAudioClip (*c, Project::getAudioClipLane (*c), snapRound (timeToBeat (c->getPosition().getStart())));
+
+    for (auto* c : p.getAutomationClips())
+        if (! onlySelected || isSelected (*c))
+            p.moveAutomationClip (*c, Project::getAudioClipLane (*c), snapRound (p.getAutomationClipStart (*c)));
 
     actions.flash (onlySelected ? "Quantized the selected clips." : "Quantized all clips.");
 }

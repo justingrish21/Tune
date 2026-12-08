@@ -125,6 +125,11 @@ enum : int
     octaveDown,
     octaveUp,
     showAbout,
+
+    // Recording notes (appended so existing IDs stay put)
+    cycleCountIn,
+    toggleRecordMode,
+    toggleQuantizeOnRecord,
 };
 
 } // namespace tune::commands

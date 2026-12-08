@@ -150,8 +150,14 @@ void TuneEngine::applyFirstRunAudioDefaults()
     [[maybe_unused]] auto error = dm.setAudioDeviceSetup (setup, true);
 }
 
-void TuneEngine::changeListenerCallback (juce::ChangeBroadcaster*)
+void TuneEngine::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
+    if (source == &engine->getDeviceManager())
+    {
+        enableMidiDevices();
+        return;
+    }
+
     // Tracktion hands the device's workgroup to its worker threads only when a playback
     // context is created, and a device change keeps the old contexts. When the workgroup
     // changes (another device), rebuild the contexts so the workers join the new one.
@@ -167,7 +173,10 @@ void TuneEngine::changeListenerCallback (juce::ChangeBroadcaster*)
 TuneEngine::~TuneEngine()
 {
     if (engine != nullptr)
+    {
         engine->getDeviceManager().deviceManager.removeChangeListener (this);
+        engine->getDeviceManager().removeChangeListener (this);
+    }
 
     sampleLibrary.reset();
     samplePreview.reset();
@@ -188,30 +197,44 @@ void TuneEngine::setUpMidiDevices()
     if (getComputerKeyboardDevice() == nullptr)
         dm.createVirtualMidiDevice (computerKeyboardDeviceName);
 
-    dm.dispatchPendingUpdates();
+    // Tracktion makes its MIDI devices on a timer after a rescan, so they don't exist yet:
+    // enable them when its device list changes (and now, for any that already exist).
+    dm.addChangeListener (this);
+    enableMidiDevices();
+}
+
+void TuneEngine::enableMidiDevices()
+{
+    auto& dm = engine->getDeviceManager();
+    const auto ins = dm.getMidiInDevices();
+
+    if (ins.empty())
+        return; // not scanned yet
 
     // First run: turn on every hardware MIDI input so a controller just works.
     auto& settings = getSettings();
 
     if (! settings.getBoolValue ("tune.midiInputsInitialised", false))
     {
-        for (auto& in : dm.getMidiInDevices())
-            if (in->getDeviceType() == te::InputDevice::physicalMidiDevice)
+        for (auto& in : ins)
+            if (in->getDeviceType() == te::InputDevice::physicalMidiDevice && ! in->isEnabled())
                 in->setEnabled (true);
 
         settings.setValue ("tune.midiInputsInitialised", true);
     }
 
+    // Only on a change: enabling makes Tracktion rescan, which calls back here.
     for (auto* device : { getComputerKeyboardDevice(), getAllHardwareMidiDevice() })
     {
         if (device != nullptr)
         {
-            device->setEnabled (true);
-            device->setMonitorMode (te::InputDevice::MonitorMode::on);
+            if (! device->isEnabled())
+                device->setEnabled (true);
+
+            if (device->getMonitorMode() != te::InputDevice::MonitorMode::on)
+                device->setMonitorMode (te::InputDevice::MonitorMode::on);
         }
     }
-
-    dm.dispatchPendingUpdates();
 }
 
 static te::MidiInputDevice* findVirtualDevice (te::Engine& engine, const juce::String& name)

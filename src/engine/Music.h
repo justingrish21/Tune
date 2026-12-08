@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 
+#include <array>
 #include <cmath>
 #include <optional>
 
@@ -222,6 +223,116 @@ inline juce::String keyFromFileName (const juce::String& name)
     }
 
     return {};
+}
+
+//==============================================================================
+// Keys: written as the sample browser shows them, "C", "F#m", "Bbm" (tonic, then "m" for
+// minor). Sharps, except Eb, Ab and Bb.
+
+struct Key
+{
+    int tonic = 0;          // pitch class, 0 = C
+    bool minor = false;
+
+    bool operator== (const Key& o) const   { return tonic == o.tonic && minor == o.minor; }
+};
+
+inline juce::String keyName (Key k)
+{
+    static const char* names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+    return juce::String (names[((k.tonic % 12) + 12) % 12]) + (k.minor ? "m" : "");
+}
+
+/// Reads "C", "F#m", "Dbm", "A minor", "Eb major". Empty for anything else.
+inline std::optional<Key> parseKey (const juce::String& text)
+{
+    const auto t = text.trim();
+
+    if (t.isEmpty())
+        return std::nullopt;
+
+    const auto letters = juce::String ("C D EF G A B");
+    const auto letter = juce::CharacterFunctions::toUpperCase (t[0]);
+    const auto index = letters.indexOfChar (letter);
+
+    if (index < 0 || letter == ' ')
+        return std::nullopt;
+
+    Key k { index, false };
+    auto rest = t.substring (1);
+
+    if (rest.startsWithChar ('#'))       { k.tonic += 1; rest = rest.substring (1); }
+    else if (rest.startsWithChar ('b'))  { k.tonic += 11; rest = rest.substring (1); }
+
+    k.tonic %= 12;
+    rest = rest.trim().toLowerCase();
+
+    if (rest == "m" || rest == "min" || rest == "minor")
+        k.minor = true;
+    else if (! (rest.isEmpty() || rest == "maj" || rest == "major"))
+        return std::nullopt;
+
+    return k;
+}
+
+/// The key a pitch-class profile (how long each of C..B sounds) fits best: Krumhansl and
+/// Kessler's key profiles, by correlation. Empty when there is nothing to go on.
+inline std::optional<Key> estimateKey (const std::array<double, 12>& weights)
+{
+    static constexpr double major[] = { 6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88 };
+    static constexpr double minor[] = { 6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17 };
+
+    double total = 0.0;
+    int pitchClasses = 0;
+
+    for (auto w : weights)
+    {
+        total += w;
+        pitchClasses += w > 0.0 ? 1 : 0;
+    }
+
+    if (total <= 0.0 || pitchClasses < 2)
+        return std::nullopt;
+
+    auto correlation = [&] (const double* profile, int tonic)
+    {
+        double meanW = total / 12.0, meanP = 0.0;
+        for (int i = 0; i < 12; ++i) meanP += profile[i] / 12.0;
+
+        double num = 0.0, dw = 0.0, dp = 0.0;
+
+        for (int i = 0; i < 12; ++i)
+        {
+            const auto w = weights[(size_t) ((i + tonic) % 12)] - meanW;
+            const auto p = profile[i] - meanP;
+            num += w * p;
+            dw += w * w;
+            dp += p * p;
+        }
+
+        return dw > 0.0 && dp > 0.0 ? num / std::sqrt (dw * dp) : -1.0;
+    };
+
+    Key best;
+    double bestScore = -2.0;
+
+    for (int tonic = 0; tonic < 12; ++tonic)
+        for (bool isMinor : { false, true })
+            if (const auto s = correlation (isMinor ? minor : major, tonic); s > bestScore)
+            {
+                bestScore = s;
+                best = { tonic, isMinor };
+            }
+
+    return best;
+}
+
+/// The tempo for a file name: "120" or "92.5".
+inline juce::String formatBpm (double bpm)
+{
+    const auto rounded = std::round (bpm * 10.0) / 10.0;
+    return std::abs (rounded - std::round (rounded)) < 0.001 ? juce::String ((int) std::round (rounded))
+                                                             : juce::String (rounded, 1);
 }
 
 } // namespace tune::music

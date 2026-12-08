@@ -19,6 +19,8 @@ public:
     std::function<void (float)> setValue;           ///< 0..1
     std::function<juce::String (float)> format;     ///< Readout text for a 0..1 value
     std::function<void()> onEditStart;              ///< Start of a drag/scroll/reset: begin an undo step
+    /// Right-click: the menu for the parameter it moves (automation, MIDI learn). See ParameterMenu.h.
+    std::function<void()> onPopupMenu;
 
     float defaultValue = 0.5f;
     /// Draw the value arc from the centre (pan) instead of from the start (gain).

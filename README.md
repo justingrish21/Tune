@@ -55,7 +55,16 @@ FL Studio-style workflow and a clean, Apple-like design.
   cuts clips on the grid or at their hits, or chops a clip into a sampler channel with a
   slice on each key from C5 up and a pattern that plays the loop at any tempo (Alt+Shift+S).
 - Detach the playlist, channel rack, piano roll or mixer into windows of their own (Shift+F5/F6/F7/F9).
-- Export WAV (Ctrl+R): the song or the current pattern, 44.1 to 96 kHz, 16/24/32-bit.
+- Export (Ctrl+R): the song or the current pattern as WAV and/or MP3 (LAME, 128-320 kbps) and
+  a WAV stem per insert, in one go, into a folder Tune remembers. Files are named
+  "<project> - <bpm> BPM - <key>"; the key is the project's, or the one Tune hears in the notes.
+- Automation clips: right-click any knob or fader → Create Automation Clip. Draw points and
+  bend the curves between them in the playlist; plays in song and pattern mode; undoable.
+- MIDI recording: with no audio track armed, Record (Alt+R) records notes into the selected
+  channel's pattern, with a count-in, overdub or replace, and quantize as you record.
+- MIDI learn: right-click a knob or fader → Link to Controller, then move a hardware knob.
+  Links are saved with the project, or for every project (master, the selected channel's
+  volume and pan, or the selected channel's instrument).
 - Play the selected channel from the computer keyboard (FL's layout) or any MIDI input.
 - Projects: new, open, save, undo/redo, autosave and crash recovery.
 - The Daylight look: floating white panels on a soft grey window, pill controls, one blue

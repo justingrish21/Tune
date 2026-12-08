@@ -1,0 +1,23 @@
+diff --git a/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp b/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
+index 50116158958..8be8045d916 100644
+--- a/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
++++ b/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
+@@ -291,7 +291,6 @@ void DeviceManager::initialise (int defaultNumInputs, int defaultNumOutputs)
+ 
+     loadSettings();
+     finishedInitialising = true;
+-    rescanMidiDeviceList();
+     rescanWaveDeviceList();
+     updateNumCPUs();
+ 
+@@ -299,6 +298,10 @@ void DeviceManager::initialise (int defaultNumInputs, int defaultNumOutputs)
+ 
+     midiRescanIntervalSeconds = engine.getPropertyStorage().getProperty (SettingID::midiScanIntervalSeconds, 4);
+     restartMidiCheckTimer();
++
++    // After restartMidiCheckTimer: with auto-scanning off (interval 0) it stops the timer,
++    // which used to cancel this first scan, leaving no MIDI devices at all.
++    rescanMidiDeviceList();
+ }
+ 
+ void DeviceManager::closeDevices()

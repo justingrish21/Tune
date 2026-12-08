@@ -82,6 +82,14 @@ public:
 
     double getBpm() const;
     void setBpm (double);
+
+    /// The project's key as music::keyName writes it ("Am", "F#"), or empty for none. Undoable.
+    juce::String getKey() const;
+    void setKey (const juce::String&);
+    /// The key the notes suggest: every pattern's notes on melodic channels (a channel whose
+    /// notes all share one pitch is a drum and doesn't count), weighted by length. Empty when
+    /// there's nothing to go on.
+    juce::String detectKey() const;
     int getTimeSigNumerator() const;
     int getTimeSigDenominator() const;
     void setTimeSignature (int numerator, int denominator);
@@ -432,6 +440,98 @@ public:
     juce::Array<double> getGridSlicePoints (te::WaveAudioClip&, double stepBeats) const;
 
     //==============================================================================
+    /** Automation clips (FL Studio's). An automation channel moves one parameter of a plugin
+        (a channel's or an insert's fader and pan, the master's, any effect or instrument
+        knob). It is an audio track marked tuneAutomation, listed in the rack after the audio
+        tracks, holding:
+          - one curve: points in beats from its start (values 0..1 of the parameter's range,
+            through its skew, and a bend -1..1 per point), in a TUNEPOINTS child of the track,
+            and a length in beats (tuneAutoLength);
+          - its clips in the playlist (lane, start in beats; all as long as the curve), where it
+            plays in song mode;
+          - a copy at the start of every pattern's slot, cut to the pattern's length, so the
+            automation plays in pattern mode too, from the start of whichever pattern loops.
+        Each clip carries a Tracktion curve modifier (AutomationCurveList) aimed at the
+        parameter; Tune writes the points into every one of them. Outside its clips the
+        parameter is where its knob is. Every change goes through the undo manager; clip
+        positions are derived from Tune's properties in syncTimeline.
+    */
+    static bool isAutomationTrack (const te::Track&);
+    juce::Array<te::AudioTrack*> getAutomationTracks() const;
+    /// The parameter an automation channel moves, or null if its plugin has gone.
+    te::AutomatableParameter* getAutomationParameter (const te::AudioTrack&) const;
+    /// A plugin's parameter by the plugin's ID (the master volume plugin included), or null.
+    te::AutomatableParameter* findParameter (te::EditItemID plugin, const juce::String& paramID) const;
+    /// "Surge XT 3 Volume": the parameter's owner (channel, insert, master, plugin) and name.
+    juce::String describeParameter (const te::AutomatableParameter&) const;
+
+    /// Makes an automation channel for a parameter, its curve flat at the parameter's
+    /// current value for a bar, with a clip on the lane at startBeats. Undoable; begin an
+    /// undo step first. Null with an error if the project is full.
+    te::AudioTrack* createAutomation (te::AutomatableParameter&, int lane, double startBeats, juce::String& error);
+
+    struct AutomationPoint
+    {
+        double beat = 0.0;      // from the curve's start
+        float value = 0.0f;     // 0..1 of the parameter's range
+        float curve = 0.0f;     // bend towards the next point, -1..1 (0 is a straight line)
+        bool operator== (const AutomationPoint&) const = default;
+    };
+
+    juce::Array<AutomationPoint> getAutomationPoints (const te::AudioTrack&) const;
+    /// Replaces the curve's points (sorted by beat, kept inside the length). Undoable.
+    void setAutomationPoints (te::AudioTrack&, juce::Array<AutomationPoint>);
+    double getAutomationLength (const te::AudioTrack&) const;
+    /// At least a step; points past the new end are dropped. Undoable.
+    void setAutomationLength (te::AudioTrack&, double beats);
+    /// The curve's value (0..1) at a beat from its start, as it plays.
+    float getAutomationValueAt (const te::AudioTrack&, double beat) const;
+    /// numValues of the curve (0..1), evenly spaced from fromBeat to toBeat: for drawing it.
+    juce::Array<float> getAutomationShape (const te::AudioTrack&, double fromBeat, double toBeat, int numValues) const;
+    /// A muted automation channel's clips carry no curve, so the control stays where its
+    /// knob is. Undoable (mute and curves together).
+    void setAutomationMuted (te::AudioTrack&, bool muted);
+
+    /// The automation clips in the playlist (every automation channel's).
+    juce::Array<te::MidiClip*> getAutomationClips() const;
+    static bool isAutomationClip (const te::Clip&);
+    double getAutomationClipStart (const te::Clip&) const;   // song beats
+    te::MidiClip* addAutomationClip (te::AudioTrack&, int lane, double startBeats);
+    void moveAutomationClip (te::Clip&, int lane, double startBeats);
+    void removeAutomationClip (te::Clip&);
+    /// The first lane with nothing on it at all (placements, audio or automation clips).
+    int getFirstEmptyLane() const;
+
+    //==============================================================================
+    /** MIDI controller links (FL's "Link to controller"): a knob or fader on a MIDI controller
+        moves a parameter. Link: start linking a parameter, then the next controller (CC) moved
+        is linked to it. Project links live in the project (TUNE/LINKS, undoable); links for all
+        projects live in the app settings (tune.controllerLinks) and name a role instead of a
+        plugin: the master's volume or pan, or the selected channel's volume, pan or an
+        instrument parameter, so one knob follows the channel you select.
+    */
+    struct ControllerLink
+    {
+        int channel = 1, controller = 0;    // MIDI channel 1-16, CC number
+        bool allProjects = false;
+    };
+
+    void startLinkingController (te::AutomatableParameter&, bool allProjects);
+    void cancelLinkingController();
+    /// The parameter waiting for a controller to move, or null.
+    te::AutomatableParameter* getParameterBeingLinked() const;
+    /// Whether a parameter has a role that every project has (see above).
+    bool canLinkForAllProjects (te::AutomatableParameter&) const;
+    /// The parameter's link (project links first), if it has one.
+    std::optional<ControllerLink> getControllerLink (te::AutomatableParameter&) const;
+    void unlinkController (te::AutomatableParameter&);
+    /// Called (through Tracktion's controller mappings) with every controller move: links a
+    /// parameter being linked, or moves the linked ones. Value 0..1, channel 1-16.
+    bool handleControllerMove (int controller, float value, int channel);
+    /// Told when a link is made ("Surge XT Cutoff is linked to CC 74").
+    std::function<void (const juce::String&)> onControllerLinked;
+
+    //==============================================================================
     /** Recording into audio tracks. Arm a track, then record: the transport plays the song
         from the play position and the audio input lands as a clip on the armed track's lane
         (lane 0 unless set). With punch on, only the time selection is recorded (straight
@@ -466,6 +566,34 @@ public:
     void setAudioClipTake (te::WaveAudioClip&, int take);
 
     //==============================================================================
+    /** Recording notes (FL's record into the pattern): what's played on the typing keyboard or
+        a MIDI controller goes into the selected channel's current pattern while it loops
+        (pattern mode: recording switches to it, from the pattern's start). Tracktion folds the
+        loop passes into the pattern's clip; then overdub keeps the old notes and replace takes
+        them away (only if something was played), and quantize-on-record moves the new notes'
+        starts to the nearest step. A count-in of 0-2 bars clicks first. The options are app
+        settings (tune.record.*), the take one undo step.
+    */
+    enum class MidiRecordMode { overdub, replace };
+    MidiRecordMode getMidiRecordMode() const;
+    void setMidiRecordMode (MidiRecordMode);
+    bool isQuantizeOnRecord() const;
+    void setQuantizeOnRecord (bool);
+    int getCountInBars() const;                 // 0, 1 or 2
+    void setCountInBars (int);
+
+    bool startMidiRecording (juce::String& error);
+    bool isMidiRecording() const noexcept           { return midiTake != nullptr; }
+    /// The channel notes are being recorded into, or null.
+    te::AudioTrack* getMidiRecordingChannel() const;
+
+    /// A take's bookkeeping (used by MIDI recording, and by tests that stand in for Tracktion):
+    /// begin notes the channel's current pattern notes; end applies quantize and the mode to
+    /// the notes added since, and updates the playlist's copies.
+    void beginMidiTake (te::AudioTrack&);
+    void endMidiTake();
+
+    //==============================================================================
     /// Renders the song (from the start to the end of the last placement's bar) or the
     /// current pattern (once) to a WAV file, with up to two seconds of tail for reverbs and
     /// releases. Playback stops while it runs.
@@ -475,7 +603,27 @@ public:
         bool wholeSong = true;
         double sampleRate = 48000.0;
         int bitDepth = 24;           // 16, 24 or 32 (float)
+        /// Only these tracks (and what plays into them), without the master's effects and
+        /// fader: a stem. Empty renders the whole mix through the master.
+        juce::Array<te::Track*> stemTracks;
     };
+
+    /// A stem: what one insert plays (the channels routed to it, through its effects and
+    /// fader), or the channels and audio tracks routed straight to the master ("Master").
+    struct Stem
+    {
+        juce::String name;
+        juce::Array<te::Track*> tracks;
+    };
+
+    /// One stem per insert something playing in the range (the song, or the current pattern)
+    /// is routed to, in mixer order, then "Master" if any such
+    /// channel plays straight into the master. (An insert only reached through sends has no
+    /// stem of its own: what's sent to it isn't in any stem.)
+    juce::Array<Stem> getStems (bool wholeSong) const;
+
+    /// "<project> - <bpm> BPM - <key>" (no key part without a key): export file names.
+    juce::String getExportBaseName() const;
 
     /// Starts rendering on a background thread. onFinished is called on the message thread
     /// with an empty string on success, or what went wrong. Returns null (and sets error) if
@@ -539,6 +687,15 @@ private:
     bool monitorInput = true;
     void applyRecordTarget();
     void markRecordedClips();
+    struct MidiTake
+    {
+        te::EditItemID track;
+        int pattern = 0;
+        juce::Array<juce::ValueTree> oldNotes;
+    };
+    std::unique_ptr<MidiTake> midiTake;
+    void stopMidiRecording();
+    void setMidiInputsRecording (te::AudioTrack*);
     bool mixerSelected = false;
     te::Plugin::Ptr masterMeterPlugin;
     juce::uint64 changeCounter = 0, savedChangeCounter = 0;
@@ -566,6 +723,17 @@ private:
     void propagatePatternNotes (te::AudioTrack&, int patternId);
     void removePlacementClips (int placementId);
     juce::String makeUniquePatternName() const;
+    /// Gives every automation channel a copy for each pattern (and drops copies of patterns
+    /// that have gone). Called by the mutators that add or remove patterns or automation.
+    void syncAutomationPatternCopies();
+    void writeAutomationCurve (te::Clip&, te::AutomatableParameter&, const juce::Array<AutomationPoint>&);
+    // Controller links (ProjectAutomation.cpp).
+    te::EditItemID linkingPlugin;
+    juce::String linkingParam;
+    bool linkingAllProjects = false;
+    juce::String roleOf (te::AutomatableParameter&) const;
+    te::AutomatableParameter* parameterForRole (const juce::String& role, const juce::String& paramID) const;
+    te::MidiClip* addAutomationClipTree (te::AudioTrack&, const juce::ValueTree& props);
     te::MidiClip* getOrCreatePatternClip (te::AudioTrack&, int patternId);
     void flushPluginState();
     bool shouldIgnore (const juce::ValueTree&) const;

@@ -1,5 +1,6 @@
 #include "Project.h"
 #include "ProjectIDs.h"
+#include "Music.h"
 
 namespace tune
 {
@@ -253,6 +254,11 @@ double Project::getSongLengthBeats() const
     for (auto* clip : getAudioClips())
         end = juce::jmax (end, edit->tempoSequence.toBeats (clip->getPosition().getEnd()).inBeats());
 
+    for (auto* track : getAutomationTracks())
+        for (auto* clip : track->getClips())
+            if (isAutomationClip (*clip))
+                end = juce::jmax (end, getAutomationClipStart (*clip) + getAutomationLength (*track));
+
     return end;
 }
 
@@ -274,10 +280,13 @@ int Project::getPatternAreaStartBar() const
     // doesn't sound the first pattern while the transport stops. This must depend only on
     // undoable state: Tracktion re-sorts moved clips through the undo manager, so moving
     // clips for anything else (like the play mode) would leave a stray undo step.
-    if (playlistState.getNumChildren() == 0)
+    // An empty song (no placements, audio or automation clips) has the first slot at 0.
+    const auto songBeats = getSongLengthBeats();
+
+    if (songBeats <= 0.0)
         return 0;
 
-    return barsToHold (getSongLengthBeats(), getBeatsPerBar()) + 1;
+    return barsToHold (songBeats, getBeatsPerBar()) + 1;
 }
 
 te::TimeRange Project::getPlayRange() const
@@ -336,6 +345,9 @@ juce::Array<te::Clip*> Project::getSongClips() const
     for (auto* clip : getAudioClips())
         result.add (clip);
 
+    for (auto* clip : getAutomationClips())
+        result.add (clip);
+
     return result;
 }
 
@@ -346,6 +358,11 @@ juce::Array<te::Clip*> Project::getPatternClips (int patternId) const
     for (auto* track : getChannels())
         if (auto* clip = getPatternClip (*track, patternId))
             result.add (clip);
+
+    for (auto* track : getAutomationTracks())
+        for (auto* clip : track->getClips())
+            if ((int) clip->state.getProperty (ids::tuneAutoPattern, 0) == patternId)
+                result.add (clip);
 
     return result;
 }
@@ -375,6 +392,14 @@ std::shared_ptr<te::EditRenderer::Handle> Project::exportAudio (const ExportOpti
         return {};
     }
 
+    // Tracktion's writer opens the file without truncating it, so exporting over an older,
+    // longer file would leave its tail (or all of it) in place.
+    if (options.file.existsAsFile() && ! options.file.deleteFile())
+    {
+        error = "Can't replace " + options.file.getFullPathName() + ".";
+        return {};
+    }
+
     stop();
 
     // Lives as long as the program: the render thread uses it after this returns.
@@ -389,7 +414,10 @@ std::shared_ptr<te::EditRenderer::Handle> Project::exportAudio (const ExportOpti
     params.time = options.wholeSong ? getSongTimeRange() : getPatternTimeRange (getCurrentPattern());
     params.endAllowance = te::TimeDuration::fromSeconds (2.0);
     params.allowedClips = clips;
-    params.useMasterPlugins = true;
+    params.useMasterPlugins = options.stemTracks.isEmpty();
+
+    if (! options.stemTracks.isEmpty())
+        params.tracksToDo = te::toBitSet (options.stemTracks);
     params.canRenderInMono = false;
     params.ditheringEnabled = params.bitDepth == 16;
 
@@ -399,6 +427,55 @@ std::shared_ptr<te::EditRenderer::Handle> Project::exportAudio (const ExportOpti
         const auto message = result.has_value() ? juce::String() : juce::String (result.error());
         juce::MessageManager::callAsync ([onFinished, message] { onFinished (message); });
     });
+}
+
+juce::Array<Project::Stem> Project::getStems (bool wholeSong) const
+{
+    // Only tracks with something to play in the range: Tracktion fails a render that has
+    // no clips at all, and an empty stem is no use anyway.
+    juce::Array<te::Track*> playing;
+
+    for (auto* clip : wholeSong ? getSongClips() : getPatternClips (getCurrentPattern()))
+        if (auto* track = clip->getTrack())
+            if (auto* midi = dynamic_cast<te::MidiClip*> (clip); midi == nullptr || ! midi->getSequence().isEmpty())
+                playing.addIfNotAlreadyThere (track);
+
+    juce::Array<Stem> stems;
+
+    for (auto* insert : getInserts())
+    {
+        const auto routed = getChannelsRoutedTo (*insert);
+
+        if (std::any_of (routed.begin(), routed.end(), [&] (auto* t) { return playing.contains (t); }))
+        {
+            Stem s { insert->getName(), {} };
+            s.tracks.add (insert);
+            stems.add (s);
+        }
+    }
+
+    Stem master { "Master", {} };
+    auto sources = getChannels();
+    sources.addArray (getAudioTracks());
+
+    for (auto* t : sources)
+        if (getChannelInsert (*t) == nullptr && playing.contains (t))
+            master.tracks.add (t);
+
+    if (! master.tracks.isEmpty())
+        stems.add (master);
+
+    return stems;
+}
+
+juce::String Project::getExportBaseName() const
+{
+    auto name = getName() + " - " + music::formatBpm (getBpm()) + " BPM";
+
+    if (const auto key = getKey(); key.isNotEmpty())
+        name << " - " << key;
+
+    return name;
 }
 
 } // namespace tune

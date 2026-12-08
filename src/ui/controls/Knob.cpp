@@ -100,7 +100,12 @@ void Knob::mouseExit (const juce::MouseEvent&)    { repaint(); if (! dragging) R
 void Knob::mouseDown (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu())
+    {
+        if (onPopupMenu)
+            onPopupMenu();
+
         return;
+    }
 
     dragging = true;
     dragStart = shown = getValue ? getValue() : shown;

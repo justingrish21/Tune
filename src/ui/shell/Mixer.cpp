@@ -5,6 +5,7 @@
 #include "ui/controls/Knob.h"
 #include "ui/controls/LevelMeter.h"
 #include "ui/design/Theme.h"
+#include "ui/controls/ParameterMenu.h"
 #include "ui/design/Fonts.h"
 #include "ui/design/PanelChrome.h"
 
@@ -155,6 +156,7 @@ public:
         fader.defaultValue = te::decibelsToVolumeFaderPosition (0.0f);
         fader.format = [] (float pos) { return music::formatDb (te::volumeFaderPositionToDB (pos)); };
         fader.onEditStart = [this] { select(); project().beginUndoStep(); };
+        fader.onPopupMenu = [this] { if (auto* vp = volumePlugin()) showParameterMenu (fader, *vp->volParam); };
         fader.setTooltip ("Volume");
         addAndMakeVisible (fader);
 
@@ -162,6 +164,7 @@ public:
         pan.defaultValue = 0.5f;
         pan.format = [] (float v) { return music::formatPan (v * 2.0f - 1.0f); };
         pan.onEditStart = [this] { select(); project().beginUndoStep(); };
+        pan.onPopupMenu = [this] { if (auto* vp = volumePlugin()) showParameterMenu (pan, *vp->panParam); };
         pan.setTooltip ("Pan");
         addAndMakeVisible (pan);
 
@@ -370,6 +373,12 @@ private:
     bool wasSelected = false, wasOutput = false;
 
     Project& project() const    { return owner.session.project(); }
+
+    /// The fader and pan's plugin: the insert's, or the master's.
+    te::VolumeAndPanPlugin* volumePlugin() const
+    {
+        return insert != nullptr ? insert->getVolumePlugin() : project().getEdit().getMasterVolumePlugin().get();
+    }
 
     void select()
     {

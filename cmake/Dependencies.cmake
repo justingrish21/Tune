@@ -19,3 +19,27 @@ if(TUNE_BUILD_TESTS)
         GIT_SHALLOW    TRUE)
     FetchContent_MakeAvailable(Catch2)
 endif()
+
+# LAME 3.100 (LGPL 2; fine inside GPLv3 Tune), for MP3 export. Only the encoder library is
+# built (no mpglib decoder, no frontend), with Tune's own config.h (cmake/lame).
+FetchContent_Declare(lame
+    URL      https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+    URL_HASH SHA256=ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(lame) # no CMakeLists.txt in it: this only downloads
+
+set(TUNE_LAME_SOURCES
+    VbrTag.c bitstream.c encoder.c fft.c gain_analysis.c id3tag.c lame.c newmdct.c presets.c
+    psymodel.c quantize.c quantize_pvt.c reservoir.c set_get.c tables.c takehiro.c util.c
+    vbrquantize.c version.c mpglib_interface.c vector/xmm_quantize_sub.c)
+list(TRANSFORM TUNE_LAME_SOURCES PREPEND "${lame_SOURCE_DIR}/libmp3lame/")
+add_library(tune_lame STATIC ${TUNE_LAME_SOURCES})
+target_include_directories(tune_lame
+    PUBLIC  "${lame_SOURCE_DIR}/include"
+    PRIVATE "${CMAKE_CURRENT_LIST_DIR}/lame" "${lame_SOURCE_DIR}/libmp3lame")
+target_compile_definitions(tune_lame PRIVATE HAVE_CONFIG_H _CRT_SECURE_NO_WARNINGS)
+if(MSVC)
+    target_compile_options(tune_lame PRIVATE /w)
+else()
+    target_compile_options(tune_lame PRIVATE -w)
+endif()

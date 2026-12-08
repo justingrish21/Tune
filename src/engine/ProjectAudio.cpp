@@ -1,6 +1,7 @@
 #include "Project.h"
 #include "ProjectIDs.h"
 #include "SamplerPlugin.h"
+#include "TuneEngine.h"
 
 namespace tune
 {
@@ -600,6 +601,12 @@ void Project::stopRecording()
     if (! isRecording())
         return;
 
+    if (midiTake != nullptr)
+    {
+        stopMidiRecording();
+        return;
+    }
+
     // Tracktion re-sorts the new clip asynchronously, through the undo manager: keep that in the
     // recording's undo step rather than letting the 350 ms transaction timer split it off.
     auto holdTransaction = std::make_shared<te::Edit::UndoTransactionInhibitor> (*edit);
@@ -659,6 +666,189 @@ void Project::setAudioClipTake (te::WaveAudioClip& clip, int take)
 
     if (juce::isPositiveAndBelow (take, files.size()) && files[take] != clip.getSourceFileReference().getFile())
         clip.getSourceFileReference().setToFile (files[take], te::SourceFileReference::PathStyle::chooseBest, false);
+}
+
+//==============================================================================
+// Recording notes into the current pattern.
+
+Project::MidiRecordMode Project::getMidiRecordMode() const
+{
+    return tuneEngine.getSettings().getValue ("tune.record.mode") == "replace" ? MidiRecordMode::replace
+                                                                                : MidiRecordMode::overdub;
+}
+
+void Project::setMidiRecordMode (MidiRecordMode mode)
+{
+    tuneEngine.getSettings().setValue ("tune.record.mode", mode == MidiRecordMode::replace ? "replace" : "overdub");
+}
+
+bool Project::isQuantizeOnRecord() const            { return tuneEngine.getSettings().getBoolValue ("tune.record.quantize", false); }
+void Project::setQuantizeOnRecord (bool on)         { tuneEngine.getSettings().setValue ("tune.record.quantize", on); }
+int Project::getCountInBars() const                 { return juce::jlimit (0, 2, tuneEngine.getSettings().getIntValue ("tune.record.countIn", 1)); }
+void Project::setCountInBars (int bars)             { tuneEngine.getSettings().setValue ("tune.record.countIn", juce::jlimit (0, 2, bars)); }
+
+te::AudioTrack* Project::getMidiRecordingChannel() const
+{
+    return midiTake != nullptr ? dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit, midiTake->track)) : nullptr;
+}
+
+void Project::beginMidiTake (te::AudioTrack& track)
+{
+    midiTake = std::make_unique<MidiTake>();
+    midiTake->track = track.itemID;
+    midiTake->pattern = getCurrentPattern();
+
+    // The pattern's clip must be there for Tracktion to merge the passes into.
+    if (auto* clip = getOrCreatePatternClip (track, midiTake->pattern))
+        for (auto* n : clip->getSequence().getNotes())
+            midiTake->oldNotes.add (n->state);
+}
+
+void Project::endMidiTake()
+{
+    if (midiTake == nullptr)
+        return;
+
+    const auto take = std::move (midiTake);
+    auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit, take->track));
+    auto* clip = track != nullptr ? getPatternClip (*track, take->pattern) : nullptr;
+
+    if (clip == nullptr)
+        return;
+
+    auto& sequence = clip->getSequence();
+    auto* um = &edit->getUndoManager();
+    juce::Array<te::MidiNote*> added, old;
+
+    for (auto* n : sequence.getNotes())
+        (take->oldNotes.contains (n->state) ? old : added).add (n);
+
+    if (added.isEmpty())
+        return;
+
+    if (isQuantizeOnRecord())
+    {
+        const auto step = getStepLength().inBeats();
+        const auto last = getBeatsPerBar() * getPatternBars (take->pattern) - step;
+
+        for (auto* n : added)
+        {
+            const auto start = juce::jlimit (0.0, juce::jmax (0.0, last), std::round (n->getStartBeat().inBeats() / step) * step);
+            n->setStartAndLength (te::BeatPosition::fromBeats (start), n->getLengthBeats(), um);
+        }
+    }
+
+    if (getMidiRecordMode() == MidiRecordMode::replace)
+        for (auto* n : old)
+            sequence.removeNote (*n, um);
+
+    propagatePatternNotes (*track, take->pattern);
+    notesDirty = true;
+    triggerAsyncUpdate();
+}
+
+void Project::setMidiInputsRecording (te::AudioTrack* channel)
+{
+    // The live MIDI inputs (typing keyboard, controllers) record into the channel; nothing else
+    // records. Null puts the audio input's recording target back.
+    auto* keyboard = tuneEngine.getComputerKeyboardDevice();
+    auto* hardware = tuneEngine.getAllHardwareMidiDevice();
+
+    for (auto* instance : edit->getAllInputDevices())
+    {
+        auto* device = &instance->owner;
+        const bool midi = device == keyboard || device == hardware;
+
+        if (midi && channel != nullptr && ! instance->getTargets().contains (channel->itemID))
+            [[maybe_unused]] auto r = instance->setTarget (channel->itemID, false, nullptr);
+
+        for (auto target : instance->getTargets())
+            instance->setRecordingEnabled (target, channel != nullptr && midi && target == channel->itemID);
+    }
+
+    for (auto* device : { keyboard, hardware })
+    {
+        if (device != nullptr)
+        {
+            device->mergeRecordings = true;        // fold the loop passes into the pattern's clip
+            device->replaceExistingClips = false;  // (replace is Tune's, on the notes)
+            device->quantisation.setType ({});     // (and so is quantize)
+        }
+    }
+
+    if (channel == nullptr)
+        applyRecordTarget();
+}
+
+bool Project::startMidiRecording (juce::String& error)
+{
+    if (isRecording())
+    {
+        error = "Already recording.";
+        return false;
+    }
+
+    auto* channel = getSelectedChannel();
+
+    if (channel == nullptr || getInstrument (*channel) == nullptr)
+    {
+        error = "Select a channel with an instrument to record its notes.";
+        return false;
+    }
+
+    if (tuneEngine.getComputerKeyboardDevice() == nullptr && tuneEngine.getAllHardwareMidiDevice() == nullptr)
+    {
+        error = "There's no MIDI input to record from.";
+        return false;
+    }
+
+    // Notes go into the pattern: record in pattern mode, from the pattern's start.
+    if (playMode != PlayMode::pattern)
+        setPlayMode (PlayMode::pattern);
+
+    auto& transport = edit->getTransport();
+    transport.stop (false, false);
+    transport.looping = true;
+    transport.setPosition (getPatternTimeRange (getCurrentPattern()).getStart());
+
+    const auto bars = getCountInBars();
+    edit->setCountInMode (bars == 2 ? te::Edit::CountIn::twoBar
+                          : bars == 1 ? te::Edit::CountIn::oneBar
+                                      : te::Edit::CountIn::none);
+
+    beginUndoStep();
+    beginMidiTake (*channel);
+    setMidiInputsRecording (channel);
+    transport.ensureContextAllocated();
+    transport.record (false);
+
+    if (! transport.isRecording())
+    {
+        midiTake.reset();
+        edit->setCountInMode (te::Edit::CountIn::none);
+        setMidiInputsRecording (nullptr);
+        error = "Recording didn't start: check the audio device in Audio & MIDI Settings (F10).";
+        return false;
+    }
+
+    transportDirty = true;
+    triggerAsyncUpdate();
+    return true;
+}
+
+void Project::stopMidiRecording()
+{
+    // Tracktion merges the take through the undo manager as the transport stops; keep that and
+    // the tidying in one undo step (as audio recording does).
+    auto holdTransaction = std::make_shared<te::Edit::UndoTransactionInhibitor> (*edit);
+    juce::Timer::callAfterDelay (500, [holdTransaction] {});
+
+    edit->getTransport().stop (false, false);
+    edit->setCountInMode (te::Edit::CountIn::none);
+    endMidiTake();
+    setMidiInputsRecording (nullptr);
+    transportDirty = true;
+    triggerAsyncUpdate();
 }
 
 } // namespace tune

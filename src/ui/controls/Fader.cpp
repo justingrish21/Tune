@@ -106,7 +106,12 @@ void Fader::mouseExit (const juce::MouseEvent&)   { repaint(); if (! dragging) R
 void Fader::mouseDown (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu())
+    {
+        if (onPopupMenu)
+            onPopupMenu();
+
         return;
+    }
 
     dragging = true;
 

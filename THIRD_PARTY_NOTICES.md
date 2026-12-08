@@ -10,6 +10,7 @@ It is built from the following third-party components.
 | Steinberg ASIO SDK 2.3.4 (Windows builds only) | downloaded at configure time | GPLv3, or proprietary |
 | Inter typeface | `resources/fonts` | SIL Open Font License 1.1 (`resources/fonts/OFL-Inter.txt`) |
 | Lucide icons | `resources/icons` | ISC (`resources/icons/LICENSE-Lucide.txt`) |
+| LAME 3.100 (MP3 encoder) | downloaded at configure time (`cmake/Dependencies.cmake`) | LGPL 2 or later (compatible with GPLv3) |
 | Catch2 v3 (tests only, not shipped) | downloaded at configure time | Boost Software License 1.0 |
 
 ## About JUCE's AGPLv3

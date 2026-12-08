@@ -2,6 +2,7 @@
 #include "ui/controls/ColourMenu.h"
 #include "engine/Music.h"
 #include "ui/design/Theme.h"
+#include "ui/controls/ParameterMenu.h"
 #include "ui/design/Fonts.h"
 #include "ui/design/Icons.h"
 #include "ui/design/PanelChrome.h"
@@ -405,10 +406,17 @@ class ChannelList::Row  : public juce::Component
 {
 public:
     Row (ChannelList& o, te::AudioTrack& t)
-        : owner (o), track (&t), audio (Project::isAudioTrack (t)), steps (o.session, o.actions, t)
+        : owner (o), track (&t), audio (Project::isAudioTrack (t) || Project::isAutomationTrack (t)),
+          automation (Project::isAutomationTrack (t)), steps (o.session, o.actions, t)
     {
-        mute.onMute = [this] { select(); track->setMute (! track->isMuted (false)); refresh(); };
+        mute.onMute = [this] { select(); toggleMute(); };
         mute.onSolo = [this] { select(); track->setSolo (! track->isSolo (false)); refresh(); };
+
+        if (automation)
+        {
+            mute.onSolo = nullptr;
+            mute.setTooltip ("Mute: the control goes back to where its knob is");
+        }
         addAndMakeVisible (mute);
 
         nameLabel.setFont (fonts::semibold (fonts::body));
@@ -449,6 +457,7 @@ public:
         volume.setValue = [this] (float pos) { project().setChannelVolumeDb (*track, te::volumeFaderPositionToDB (pos)); };
         volume.format = [] (float pos) { return music::formatDb (te::volumeFaderPositionToDB (pos)); };
         volume.onEditStart = [this] { project().beginUndoStep(); };
+        volume.onPopupMenu = [this] { if (auto* vp = track->getVolumePlugin()) showParameterMenu (volume, *vp->volParam); };
         volume.setTooltip ("Volume");
         addAndMakeVisible (volume);
 
@@ -458,6 +467,7 @@ public:
         pan.setValue = [this] (float v) { project().setChannelPan (*track, v * 2.0f - 1.0f); };
         pan.format = [] (float v) { return music::formatPan (v * 2.0f - 1.0f); };
         pan.onEditStart = [this] { project().beginUndoStep(); };
+        pan.onPopupMenu = [this] { if (auto* vp = track->getVolumePlugin()) showParameterMenu (pan, *vp->panParam); };
         pan.setTooltip ("Pan");
         addAndMakeVisible (pan);
 
@@ -468,7 +478,13 @@ public:
         };
         addAndMakeVisible (route);
 
-        if (audio)
+        if (automation)
+        {
+            // An automation channel: no sound of its own, so no knobs, routing or level.
+            for (auto* c : std::initializer_list<juce::Component*> { &volume, &pan, &route, &meter })
+                c->setVisible (false);
+        }
+        else         if (audio)
         {
             // An audio track: an arm button where a channel has its instrument and steps.
             armButton.setClickingTogglesState (false);
@@ -494,18 +510,38 @@ public:
     te::AudioTrack& getTrack() const    { return *track; }
     StepStrip& getSteps()               { return steps; }
     bool isAudio() const                { return audio; }
+    bool isAutomation() const           { return automation; }
 
     bool isSelected() const
     {
         auto& p = project();
+        if (automation)
+            return false;
+
         return audio ? p.getSelectedAudioTrack() == track.get()
                      : p.getSelectedAudioTrack() == nullptr && p.isChannelSelected (*track);
     }
 
     void select()
     {
+        if (automation)
+            return;
+
         if (audio)  project().setSelectedAudioTrack (track.get());
         else        project().setSelectedChannel (track.get());
+    }
+
+    void toggleMute()
+    {
+        auto& p = project();
+        p.beginUndoStep();
+
+        if (automation)
+            p.setAutomationMuted (*track, ! track->isMuted (false));
+        else
+            track->setMute (! track->isMuted (false));
+
+        refresh();
     }
 
     void toggleArmed()
@@ -526,7 +562,16 @@ public:
         juce::String newDetail;
         bool missing = false;
 
-        if (audio)
+        if (automation)
+        {
+            auto* param = project().getAutomationParameter (*track);
+            newDetail = param != nullptr ? "Automation" + juce::String::fromUTF8 ("  \xc2\xb7  ") + project().describeParameter (*param)
+                                         : juce::String ("Automation (its control has gone)");
+
+            if (track->isMuted (false))
+                newDetail << juce::String::fromUTF8 ("  \xc2\xb7  ") << "muted";
+        }
+        else if (audio)
         {
             const bool armed = project().getArmedTrack() == track.get();
             armButton.setToggleState (armed, juce::dontSendNotification);
@@ -737,6 +782,7 @@ private:
     ChannelList& owner;
     te::AudioTrack::Ptr track;
     const bool audio;
+    const bool automation;
     MuteLed mute;
     RouteBox route;
     IconButton windowButton { "app-window", "Show the instrument's window (Return)" };
@@ -813,7 +859,13 @@ private:
 
         juce::PopupMenu m;
 
-        if (audio)
+        if (automation)
+        {
+            m.addItem ("Rename", [this] { startRenaming(); });
+            m.addSubMenu ("Colour", colourMenu);
+            m.addSubMenu ("Group", groupMenu);
+        }
+        else if (audio)
         {
             m.addItem ("Arm for Recording", true, project().getArmedTrack() == track.get(), [this] { toggleArmed(); });
             m.addItem ("Rename", [this] { startRenaming(); });
@@ -863,10 +915,12 @@ private:
             }
         }
         m.addSeparator();
-        m.addItem ("Mute", true, track->isMuted (false), [this] { track->setMute (! track->isMuted (false)); refresh(); });
-        m.addItem ("Solo", true, track->isSolo (false), [this] { track->setSolo (! track->isSolo (false)); refresh(); });
+        m.addItem ("Mute", true, track->isMuted (false), [this] { toggleMute(); });
+
+        if (! automation)
+            m.addItem ("Solo", true, track->isSolo (false), [this] { track->setSolo (! track->isSolo (false)); refresh(); });
         m.addSeparator();
-        m.addItem (audio ? "Delete Audio Track and Its Clips" : "Delete Channel", [this]
+        m.addItem (automation ? "Delete Automation and Its Clips" : audio ? "Delete Audio Track and Its Clips" : "Delete Channel", [this]
         {
             juce::Component::SafePointer<ChannelList> list (&owner);
             juce::WeakReference<Project> proj (&project());
@@ -1009,6 +1063,10 @@ void ChannelList::rebuild()
             channels.add (t);
 
     for (auto* t : p.getAudioTracks())
+        if (p.isShownInRack (*t))
+            channels.add (t);
+
+    for (auto* t : p.getAutomationTracks())
         if (p.isShownInRack (*t))
             channels.add (t);
 

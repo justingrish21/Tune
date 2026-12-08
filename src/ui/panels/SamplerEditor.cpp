@@ -1,5 +1,6 @@
 #include "SamplerEditor.h"
 #include "ui/design/Theme.h"
+#include "ui/controls/ParameterMenu.h"
 #include "ui/design/Fonts.h"
 
 namespace tune::ui
@@ -70,6 +71,7 @@ SamplerEditor::LabelledKnob& SamplerEditor::addKnob (te::AutomatableParameter::P
     k->knob.format = [p, range] (float v) { return p->valueToString (range.convertFrom0to1 (v)); };
     k->knob.onEditStart = [this] { sampler.edit.getUndoManager().beginNewTransaction(); };
     k->knob.defaultValue = range.convertTo0to1 (p->getDefaultValue().value_or (p->getCurrentValue()));
+    k->knob.onPopupMenu = [knob = &k->knob, param] { showParameterMenu (*knob, *param); };
     k->knob.setTooltip (p->getParameterName());
     k->knob.refresh();
     addAndMakeVisible (k->knob);

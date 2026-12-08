@@ -19,6 +19,8 @@ public:
     std::function<void (float)> setValue;
     std::function<juce::String (float)> format;
     std::function<void()> onEditStart;
+    /// Right-click: the menu for the parameter it moves (automation, MIDI learn). See ParameterMenu.h.
+    std::function<void()> onPopupMenu;
 
     float defaultValue = 0.75f;
 

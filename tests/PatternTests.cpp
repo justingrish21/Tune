@@ -496,3 +496,108 @@ TEST_CASE ("A version 1 project's single pattern becomes Pattern 1", "[pattern][
     CHECK (p->getLoopBars() == 2);
     CHECK (stepsOn (*p, *p->getChannels().getFirst()) == juce::Array<int> { 0, 6, 17 });
 }
+
+TEST_CASE ("A recorded take overdubs or replaces the pattern's notes, quantized if asked", "[pattern][record]")
+{
+    auto p = Project::createNew (test::engine());
+    auto& track = addSynthChannel (*p);
+    test::settle (*p);
+
+    // The settings are the app's: put them back afterwards.
+    const auto mode = p->getMidiRecordMode();
+    const auto quantize = p->isQuantizeOnRecord();
+    const auto countIn = p->getCountInBars();
+
+    p->setCountInBars (5);
+    CHECK (p->getCountInBars() == 2);
+
+    p->beginUndoStep();
+    p->setStep (track, 0, true);
+    p->setStep (track, 8, true);
+    p->addPlacement (p->getCurrentPattern(), 0, 0.0);
+    test::settle (*p);
+
+    // Stands in for Tracktion: what it merges into the pattern's clip while recording.
+    auto play = [&] (double beat, int note)
+    {
+        auto* clip = p->getPatternClip (track);
+        REQUIRE (clip != nullptr);
+        clip->getSequence().addNote (note, te::BeatPosition::fromBeats (beat), te::BeatDuration::fromBeats (0.5),
+                                     100, 0, &p->getEdit().getUndoManager());
+    };
+
+    auto starts = [&] (te::MidiClip& clip)
+    {
+        juce::Array<double> s;
+
+        for (auto* n : clip.getSequence().getNotes())
+            s.add (n->getStartBeat().inBeats());
+
+        s.sort();
+        return s;
+    };
+
+    SECTION ("overdub keeps the old notes; the song copy follows")
+    {
+        p->setMidiRecordMode (Project::MidiRecordMode::overdub);
+        p->setQuantizeOnRecord (false);
+        p->beginUndoStep();
+        p->beginMidiTake (track);
+        play (1.1, 64);
+        p->endMidiTake();
+        test::settle (*p);
+
+        CHECK (starts (*p->getPatternClip (track)) == juce::Array<double> { 0.0, 1.1, 2.0 });
+        REQUIRE (p->getSongClips().size() == 1);
+        CHECK (dynamic_cast<te::MidiClip*> (p->getSongClips()[0])->getSequence().getNumNotes() == 3);
+
+        p->undo();
+        test::settle (*p);
+        CHECK (starts (*p->getPatternClip (track)) == juce::Array<double> { 0.0, 2.0 });
+    }
+
+    SECTION ("quantize moves the new notes' starts to steps, not the old ones")
+    {
+        p->setMidiRecordMode (Project::MidiRecordMode::overdub);
+        p->setQuantizeOnRecord (true);
+        p->beginUndoStep();
+        p->beginMidiTake (track);
+        play (1.1, 64);
+        play (3.95, 65); // rounds to the end of the pattern: kept on the last step
+        p->endMidiTake();
+
+        CHECK (starts (*p->getPatternClip (track)) == juce::Array<double> { 0.0, 1.0, 2.0, 3.75 });
+    }
+
+    SECTION ("replace takes the old notes away, but only when something was played")
+    {
+        p->setMidiRecordMode (Project::MidiRecordMode::replace);
+        p->setQuantizeOnRecord (false);
+
+        p->beginUndoStep();
+        p->beginMidiTake (track);
+        p->endMidiTake();   // nothing played
+        CHECK (starts (*p->getPatternClip (track)) == juce::Array<double> { 0.0, 2.0 });
+
+        p->beginUndoStep();
+        p->beginMidiTake (track);
+        play (0.5, 67);
+        p->endMidiTake();
+        CHECK (starts (*p->getPatternClip (track)) == juce::Array<double> { 0.5 });
+    }
+
+    SECTION ("a channel with no clip for the pattern gets one to record into")
+    {
+        auto& other = addSynthChannel (*p);
+        test::settle (*p);
+        CHECK (p->getPatternClip (other) == nullptr);
+        p->beginUndoStep();
+        p->beginMidiTake (other);
+        CHECK (p->getPatternClip (other) != nullptr);
+        p->endMidiTake();
+    }
+
+    p->setMidiRecordMode (mode);
+    p->setQuantizeOnRecord (quantize);
+    p->setCountInBars (countIn);
+}
