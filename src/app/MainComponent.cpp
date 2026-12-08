@@ -19,6 +19,15 @@ namespace
     [[maybe_unused]] constexpr int menuBarHeight = 26; // Windows only: the Mac uses the system menu bar
 
     const juce::String emDash = juce::String::fromUTF8 (" \xe2\x80\x94 ");
+
+    /// The track selected in the channel rack: an audio track, or else the selected channel.
+    te::AudioTrack* selectedRackTrack (Project& p)
+    {
+        if (auto* audio = p.getSelectedAudioTrack())
+            return audio;
+
+        return p.getSelectedChannel();
+    }
 }
 
 MainComponent::MainComponent (Session& s, juce::ApplicationCommandManager& cm, ComputerKeyboard& k)
@@ -595,6 +604,9 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& ids)
                     commands::addInstrument, deleteChannel, cloneChannel, renameChannel, selectNextChannel, selectPreviousChannel,
                     commands::showInstrumentWindow, toggleMute, toggleSolo,
                     commands::addInsert, deleteInsert, routeToNewInsert, commands::freezeChannel, commands::bounceChannel,
+                    toggleRecord, togglePunch, toggleInputMonitoring, addAudioTrack, importAudio,
+                    reverseAudio, followTempo, sliceAudioOnGrid, sliceAudioAtHits,
+                    pitchAudioUp, pitchAudioDown, gainAudioUp, gainAudioDown, nextTake, previousTake,
                     newPattern, clonePattern, renamePattern, deletePattern, nextPattern, previousPattern,
                     selectAllNotes, cutNotes, copyNotes, pasteNotes, duplicateNotes, quantizeNotes, deleteNotes,
                     togglePlaylist, toggleChannelRack, togglePianoRoll, toggleMixer, detachPlaylist, detachChannelRack, detachPianoRoll, detachMixer,
@@ -619,6 +631,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
     const bool hasChannel = selected != nullptr;
     const bool mixerFocus = p.isMixerTrackSelected();
     auto* mixerInsert = p.getSelectedMixerTrack();
+    auto* rackTrack = selectedRackTrack (p);
     auto* ed = editor();
     const auto items = ed != nullptr ? ed->getItemName() : juce::String ("Notes");
 
@@ -717,7 +730,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case toggleSolo:
         {
             // The selected insert when the mixer has the selection (the master has neither).
-            auto* target = mixerFocus ? mixerInsert : selected;
+            auto* target = mixerFocus ? mixerInsert : rackTrack;
             const bool mute = id == toggleMute;
             info.setInfo (mute ? "Mute" : "Solo", mute ? "Mute the selected channel or insert" : "Solo the selected channel or insert",
                           "Channel", 0);
@@ -741,7 +754,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case routeToNewInsert:
             info.setInfo ("Route Channel to New Insert", "Give the selected channel an insert of its own", "Mixer", 0);
             info.addDefaultKeypress ('l', cmd | shift);
-            info.setActive (hasChannel && p.getInserts().size() < Project::maxInserts);
+            info.setActive (rackTrack != nullptr && p.getInserts().size() < Project::maxInserts);
             break;
         case commands::freezeChannel:
             info.setInfo ("Freeze Channel", "Render the selected channel to audio to free its plugins' CPU, or unfreeze it", "Channel", 0);
@@ -754,6 +767,105 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.addDefaultKeypress ('b', alt | shift);
             info.setActive (hasChannel);
             break;
+
+        case toggleRecord:
+            info.setInfo ("Record", "Record the audio input into the armed audio track (a new one if none is armed), from the play position", "Audio", 0);
+            info.addDefaultKeypress ('r', alt);
+            info.setTicked (p.isRecording());
+            break;
+        case togglePunch:
+            info.setInfo ("Punch In/Out", "Record only inside the playlist's time selection", "Audio", 0);
+            info.addDefaultKeypress ('p', alt);
+            info.setTicked (p.isPunchEnabled());
+            info.setActive (! p.isRecording());
+            break;
+        case toggleInputMonitoring:
+            info.setInfo ("Monitor Input", "Hear the audio input through the armed track while it's armed", "Audio", 0);
+            info.addDefaultKeypress ('i', alt);
+            info.setTicked (p.isMonitoringInput());
+            break;
+        case addAudioTrack:
+            info.setInfo ("Add Audio Track", "Add an empty audio track, armed for recording", "Audio", 0);
+            info.addDefaultKeypress ('t', cmd | shift);
+            info.setActive (! p.isRecording());
+            break;
+        case importAudio:
+            info.setInfo ("Import Audio...", "Place audio files in the playlist at the play position", "Audio", 0);
+            info.addDefaultKeypress ('e', cmd | shift);
+            info.setActive (! p.isRecording());
+            break;
+        case reverseAudio:
+        case followTempo:
+        case sliceAudioOnGrid:
+        case sliceAudioAtHits:
+        case pitchAudioUp:
+        case pitchAudioDown:
+        case gainAudioUp:
+        case gainAudioDown:
+        case nextTake:
+        case previousTake:
+        {
+            const auto clips = playlist.getSelectedAudioClips();
+            const bool any = ! clips.isEmpty() && ! p.isRecording();
+
+            switch (id)
+            {
+                case reverseAudio:
+                    info.setInfo ("Reverse", "Play the selected audio clips backwards", "Audio", 0);
+                    info.addDefaultKeypress ('r', alt | shift);
+                    info.setTicked (any && clips.getFirst()->getIsReversed());
+                    break;
+                case followTempo:
+                    info.setInfo ("Follow Tempo", "Stretch the selected audio clips with the project tempo", "Audio", 0);
+                    info.addDefaultKeypress ('t', alt | shift);
+                    info.setTicked (any && Project::audioClipFollowsTempo (*clips.getFirst()));
+                    break;
+                case sliceAudioOnGrid:
+                    info.setInfo ("Slice on Grid", "Cut the selected audio clips at every snap line", "Audio", 0);
+                    info.addDefaultKeypress ('g', alt | shift);
+                    break;
+                case sliceAudioAtHits:
+                    info.setInfo ("Slice at Hits", "Cut the selected audio clips at every hit (transient)", "Audio", 0);
+                    info.addDefaultKeypress ('h', alt | shift);
+                    break;
+                case pitchAudioUp:
+                    info.setInfo ("Pitch Up", "Raise the selected audio clips a semitone", "Audio", 0);
+                    info.addDefaultKeypress (KP::upKey, alt | shift);
+                    break;
+                case pitchAudioDown:
+                    info.setInfo ("Pitch Down", "Lower the selected audio clips a semitone", "Audio", 0);
+                    info.addDefaultKeypress (KP::downKey, alt | shift);
+                    break;
+                case gainAudioUp:
+                    info.setInfo ("Gain Up", "Make the selected audio clips 1 dB louder", "Audio", 0);
+                    info.addDefaultKeypress (KP::pageUpKey, alt | shift);
+                    break;
+                case gainAudioDown:
+                    info.setInfo ("Gain Down", "Make the selected audio clips 1 dB quieter", "Audio", 0);
+                    info.addDefaultKeypress (KP::pageDownKey, alt | shift);
+                    break;
+                case nextTake:
+                case previousTake:
+                {
+                    const bool next = id == nextTake;
+                    info.setInfo (next ? "Next Take" : "Previous Take",
+                                  next ? "Play the next take of the selected audio clips" : "Play the previous take of the selected audio clips",
+                                  "Audio", 0);
+                    info.addDefaultKeypress (next ? KP::rightKey : KP::leftKey, alt | shift);
+
+                    bool hasTakes = false;
+                    for (auto* c : clips)
+                        hasTakes = hasTakes || p.getAudioClipTakeCount (*c) > 1;
+
+                    info.setActive (any && hasTakes);
+                    return;
+                }
+                default: break;
+            }
+
+            info.setActive (any);
+            break;
+        }
 
         case newPattern:
             info.setInfo ("New Pattern", "Add an empty pattern and switch to it", "Pattern", 0);
@@ -1033,7 +1145,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case commands::showInstrumentWindow:  showInstrumentWindow(); break;
         case toggleMute:
         case toggleSolo:
-            if (auto* t = p.isMixerTrackSelected() ? p.getSelectedMixerTrack() : p.getSelectedChannel())
+            if (auto* t = p.isMixerTrackSelected() ? p.getSelectedMixerTrack() : selectedRackTrack (p))
             {
                 if (info.commandID == toggleMute) t->setMute (! t->isMuted (false));
                 else                              t->setSolo (! t->isSolo (false));
@@ -1067,7 +1179,7 @@ bool MainComponent::perform (const InvocationInfo& info)
             }
             break;
         case routeToNewInsert:
-            if (auto* t = p.getSelectedChannel())
+            if (auto* t = selectedRackTrack (p))
                 if (ui::routeChannelToNewInsert (session, *this, *t))
                     workspace.setShown (mixer, true);
             break;
@@ -1109,6 +1221,77 @@ bool MainComponent::perform (const InvocationInfo& info)
                     session.showError ("Couldn't bounce " + t->getName(), error);
             }
             break;
+
+        case toggleRecord:
+            if (p.isRecording())
+            {
+                p.stopRecording();
+                flash ("Recorded into " + (p.getArmedTrack() != nullptr ? p.getArmedTrack()->getName() : juce::String ("the playlist")) + ".");
+            }
+            else
+            {
+                juce::String error;
+
+                // Nothing armed: record into a new audio track (FL arms one for you too).
+                if (p.getArmedTrack() == nullptr)
+                {
+                    p.beginUndoStep();
+
+                    if (auto* track = p.addAudioTrack ("Audio " + juce::String (p.getAudioTracks().size() + 1), error))
+                        p.setArmedTrack (track);
+                    else
+                    {
+                        flash (error);
+                        break;
+                    }
+                }
+
+                p.setRecordLane (playlist.findFreeLaneAtPlayPosition());
+
+                if (p.startRecording (error))
+                    flash ("Recording into " + p.getArmedTrack()->getName() + (p.isPunchEnabled() ? " (punch: the time selection only)." : "."));
+                else
+                    session.showError ("Couldn't record", error);
+            }
+            break;
+        case togglePunch:
+            p.setPunchEnabled (! p.isPunchEnabled());
+            flash (p.isPunchEnabled() ? "Punch on: recording happens inside the time selection only."
+                                      : "Punch off.");
+            break;
+        case toggleInputMonitoring:
+            p.setMonitoringInput (! p.isMonitoringInput());
+            flash (p.isMonitoringInput() ? "Monitoring: you hear the input through the armed track."
+                                         : "Monitoring off.");
+            break;
+        case addAudioTrack:
+        {
+            juce::String error;
+            p.beginUndoStep();
+
+            if (auto* track = p.addAudioTrack ("Audio " + juce::String (p.getAudioTracks().size() + 1), error))
+            {
+                p.setArmedTrack (track);
+                p.setSelectedAudioTrack (track);
+                flash ("Added " + track->getName() + ", armed: Record (Alt+R) records into it.");
+            }
+            else
+            {
+                flash (error);
+            }
+            break;
+        }
+        case importAudio:           playlist.importAudio(); break;
+        case reverseAudio:          playlist.reverseSelectedAudio(); break;
+        case followTempo:           playlist.toggleFollowTempoOfSelectedAudio(); break;
+        case sliceAudioOnGrid:      playlist.sliceSelectedAudio (false); break;
+        case sliceAudioAtHits:      playlist.sliceSelectedAudio (true); break;
+        case pitchAudioUp:          playlist.transposeSelectedAudio (1.0f); break;
+        case pitchAudioDown:        playlist.transposeSelectedAudio (-1.0f); break;
+        case gainAudioUp:           playlist.changeGainOfSelectedAudio (1.0f); break;
+        case gainAudioDown:         playlist.changeGainOfSelectedAudio (-1.0f); break;
+        case nextTake:              playlist.changeTakeOfSelectedAudio (1); break;
+        case previousTake:          playlist.changeTakeOfSelectedAudio (-1); break;
 
         case newPattern:            p.beginUndoStep(); p.addPattern(); flash ("Added " + p.getPatternName (p.getCurrentPattern()) + "."); break;
         case clonePattern:          p.beginUndoStep(); p.clonePattern (p.getCurrentPattern()); flash ("Cloned to " + p.getPatternName (p.getCurrentPattern()) + "."); break;
@@ -1196,7 +1379,7 @@ bool MainComponent::perform (const InvocationInfo& info)
 
 juce::StringArray MainComponent::getMenuBarNames()
 {
-    return { "File", "Edit", "Transport", "Channel", "Pattern", "Mixer", "View", "Options" };
+    return { "File", "Edit", "Transport", "Channel", "Pattern", "Audio", "Mixer", "View", "Options" };
 }
 
 juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
@@ -1241,6 +1424,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             break;
         case 2:
             m.addCommandItem (&commandManager, playStop);
+            m.addCommandItem (&commandManager, toggleRecord);
             m.addSeparator();
             m.addCommandItem (&commandManager, toggleSongMode);
             m.addCommandItem (&commandManager, toggleLoop);
@@ -1275,6 +1459,27 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (&commandManager, deletePattern);
             break;
         case 5:
+            m.addCommandItem (&commandManager, toggleRecord);
+            m.addCommandItem (&commandManager, togglePunch);
+            m.addCommandItem (&commandManager, toggleInputMonitoring);
+            m.addSeparator();
+            m.addCommandItem (&commandManager, addAudioTrack);
+            m.addCommandItem (&commandManager, importAudio);
+            m.addSeparator();
+            m.addCommandItem (&commandManager, reverseAudio);
+            m.addCommandItem (&commandManager, followTempo);
+            m.addCommandItem (&commandManager, pitchAudioUp);
+            m.addCommandItem (&commandManager, pitchAudioDown);
+            m.addCommandItem (&commandManager, gainAudioUp);
+            m.addCommandItem (&commandManager, gainAudioDown);
+            m.addSeparator();
+            m.addCommandItem (&commandManager, previousTake);
+            m.addCommandItem (&commandManager, nextTake);
+            m.addSeparator();
+            m.addCommandItem (&commandManager, sliceAudioOnGrid);
+            m.addCommandItem (&commandManager, sliceAudioAtHits);
+            break;
+        case 6:
             m.addCommandItem (&commandManager, toggleMixer);
             m.addSeparator();
             m.addCommandItem (&commandManager, commands::addInsert);
@@ -1282,7 +1487,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSeparator();
             m.addCommandItem (&commandManager, deleteInsert);
             break;
-        case 6:
+        case 7:
         {
             m.addCommandItem (&commandManager, togglePlaylist);
             m.addCommandItem (&commandManager, toggleChannelRack);
@@ -1324,7 +1529,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSubMenu ("Accent Colour", accents);
             break;
         }
-        case 7:
+        case 8:
             m.addCommandItem (&commandManager, commands::showAudioSettings);
             m.addCommandItem (&commandManager, commands::showPluginManager);
             m.addCommandItem (&commandManager, scanForPlugins);

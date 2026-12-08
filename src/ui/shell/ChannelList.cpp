@@ -316,7 +316,8 @@ private:
 class ChannelList::Row  : public juce::Component
 {
 public:
-    Row (ChannelList& o, te::AudioTrack& t) : owner (o), track (&t), steps (o.session, o.actions, t)
+    Row (ChannelList& o, te::AudioTrack& t)
+        : owner (o), track (&t), audio (Project::isAudioTrack (t)), steps (o.session, o.actions, t)
     {
         muteButton.setClickingTogglesState (false);
         muteButton.setOnColour (colours().warning);
@@ -377,17 +378,27 @@ public:
         pan.setTooltip ("Pan");
         addAndMakeVisible (pan);
 
-        windowButton.onClick = [this] { openInstrument(); };
-        addAndMakeVisible (windowButton);
-
         route.onClick = [this]
         {
-            project().setSelectedChannel (track.get());
+            select();
             showChannelOutputMenu (owner.session, owner.actions, *track, route);
         };
         addAndMakeVisible (route);
 
-        addAndMakeVisible (steps);
+        if (audio)
+        {
+            // An audio track: an arm button where a channel has its instrument and steps.
+            armButton.setClickingTogglesState (false);
+            armButton.setOnColour (colours().danger);
+            armButton.onClick = [this] { toggleArmed(); };
+            addAndMakeVisible (armButton);
+        }
+        else
+        {
+            windowButton.onClick = [this] { openInstrument(); };
+            addAndMakeVisible (windowButton);
+            addAndMakeVisible (steps);
+        }
 
         refresh();
     }
@@ -399,7 +410,27 @@ public:
 
     te::AudioTrack& getTrack() const    { return *track; }
     StepStrip& getSteps()               { return steps; }
-    bool isSelected() const             { return project().getSelectedChannel() == track.get(); }
+    bool isAudio() const                { return audio; }
+
+    bool isSelected() const
+    {
+        auto& p = project();
+        return audio ? p.getSelectedAudioTrack() == track.get()
+                     : p.getSelectedAudioTrack() == nullptr && p.getSelectedChannel() == track.get();
+    }
+
+    void select()
+    {
+        if (audio)  project().setSelectedAudioTrack (track.get());
+        else        project().setSelectedChannel (track.get());
+    }
+
+    void toggleArmed()
+    {
+        auto& p = project();
+        p.setArmedTrack (p.getArmedTrack() == track.get() ? nullptr : track.get());
+        refresh();
+    }
 
     void refresh()
     {
@@ -411,11 +442,29 @@ public:
         if (! nameLabel.isBeingEdited() && nameLabel.getText() != track->getName())
             nameLabel.setText (track->getName(), juce::dontSendNotification);
 
-        auto* instrument = project().getInstrument (*track);
+        auto* instrument = audio ? nullptr : project().getInstrument (*track);
         juce::String newDetail;
         bool missing = false;
 
-        if (instrument == nullptr)
+        if (audio)
+        {
+            const bool armed = project().getArmedTrack() == track.get();
+            armButton.setToggleState (armed, juce::dontSendNotification);
+            int clips = 0;
+
+            for (auto* c : track->getClips())
+                clips += dynamic_cast<te::WaveAudioClip*> (c) != nullptr ? 1 : 0;
+
+            newDetail = "Audio" + juce::String::fromUTF8 ("  \xc2\xb7  ") + juce::String (clips) + (clips == 1 ? " clip" : " clips");
+
+            if (armed)
+                newDetail << juce::String::fromUTF8 ("  \xc2\xb7  ") << "armed";
+
+            const auto effects = project().getEffects (*track).size();
+            if (effects > 0)
+                newDetail << juce::String::fromUTF8 ("  \xc2\xb7  ") << effects << (effects == 1 ? " effect" : " effects");
+        }
+        else if (instrument == nullptr)
         {
             newDetail = "No instrument";
         }
@@ -516,7 +565,7 @@ public:
         r.removeFromLeft (metrics::s);
         meter.setBounds (r.removeFromLeft (6).reduced (0, 10));
         r.removeFromLeft (metrics::s);
-        windowButton.setBounds (r.removeFromLeft (28).withSizeKeepingCentre (28, 28));
+        (audio ? static_cast<juce::Component&> (armButton) : windowButton).setBounds (r.removeFromLeft (28).withSizeKeepingCentre (28, 28));
         r.removeFromLeft (metrics::m);
 
         const auto numSteps = juce::jmax (1, owner.session.project().getPatternSteps());
@@ -528,7 +577,7 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override
     {
-        project().setSelectedChannel (track.get());
+        select();
         owner.grabKeyboardFocus();
 
         if (e.mods.isPopupMenu())
@@ -539,17 +588,19 @@ public:
     {
         if (nameLabel.getBounds().contains (e.getPosition()))
             startRenaming();
-        else
+        else if (! audio)
             openInstrument();
     }
 
 private:
     ChannelList& owner;
     te::AudioTrack::Ptr track;
+    const bool audio;
     IconButton muteButton { "volume-2", "Mute (Alt+M)" };
     IconButton soloButton { "headphones", "Solo (Alt+S)" };
     RouteBox route;
     IconButton windowButton { "app-window", "Show the instrument's window (Return)" };
+    IconButton armButton { "mic", "Arm for recording: Record (Alt+R) records into this track" };
     juce::Label nameLabel;
     LevelMeter meter { true };
     Knob volume;
@@ -585,30 +636,42 @@ private:
         }
 
         juce::PopupMenu m;
-        auto* instrument = project().getInstrument (*track);
-        m.addItem ("Show Instrument Window", instrument != nullptr && TuneUIBehaviour::hasEditor (*instrument),
-                   false, [this] { openInstrument(); });
-        m.addItem ("Piano Roll", [this] { project().setSelectedChannel (track.get()); owner.actions.showPianoRoll(); });
-        m.addItem ("Rename", [this] { startRenaming(); });
-        m.addSubMenu ("Colour", colourMenu);
-        m.addItem ("Clone Channel", [this]
+
+        if (audio)
         {
-            project().beginUndoStep();
-            project().cloneChannel (*track); // may rebuild the rows: nothing after this touches the row
-        });
-        m.addSeparator();
+            m.addItem ("Arm for Recording", true, project().getArmedTrack() == track.get(), [this] { toggleArmed(); });
+            m.addItem ("Rename", [this] { startRenaming(); });
+            m.addSubMenu ("Colour", colourMenu);
+            m.addSeparator();
+            m.addItem ("Route to New Insert", [&acts = owner.actions] { acts.runCommand (commands::routeToNewInsert); });
+        }
+        else
         {
-            // These act on the selected channel: this one (selected on the click that opened the menu).
-            auto& acts = owner.actions;
-            m.addItem (project().isChannelFrozen (*track) ? "Unfreeze" : "Freeze", [&acts] { acts.runCommand (commands::freezeChannel); });
-            m.addItem ("Bounce Pattern to Sampler", [&acts] { acts.runCommand (commands::bounceChannel); });
-            m.addItem ("Route to New Insert", [&acts] { acts.runCommand (commands::routeToNewInsert); });
+            auto* instrument = project().getInstrument (*track);
+            m.addItem ("Show Instrument Window", instrument != nullptr && TuneUIBehaviour::hasEditor (*instrument),
+                       false, [this] { openInstrument(); });
+            m.addItem ("Piano Roll", [this] { project().setSelectedChannel (track.get()); owner.actions.showPianoRoll(); });
+            m.addItem ("Rename", [this] { startRenaming(); });
+            m.addSubMenu ("Colour", colourMenu);
+            m.addItem ("Clone Channel", [this]
+            {
+                project().beginUndoStep();
+                project().cloneChannel (*track); // may rebuild the rows: nothing after this touches the row
+            });
+            m.addSeparator();
+            {
+                // These act on the selected channel: this one (selected on the click that opened the menu).
+                auto& acts = owner.actions;
+                m.addItem (project().isChannelFrozen (*track) ? "Unfreeze" : "Freeze", [&acts] { acts.runCommand (commands::freezeChannel); });
+                m.addItem ("Bounce Pattern to Sampler", [&acts] { acts.runCommand (commands::bounceChannel); });
+                m.addItem ("Route to New Insert", [&acts] { acts.runCommand (commands::routeToNewInsert); });
+            }
         }
         m.addSeparator();
         m.addItem ("Mute", true, track->isMuted (false), [this] { track->setMute (! track->isMuted (false)); refresh(); });
         m.addItem ("Solo", true, track->isSolo (false), [this] { track->setSolo (! track->isSolo (false)); refresh(); });
         m.addSeparator();
-        m.addItem ("Delete Channel", [this]
+        m.addItem (audio ? "Delete Audio Track and Its Clips" : "Delete Channel", [this]
         {
             juce::Component::SafePointer<ChannelList> list (&owner);
             juce::WeakReference<Project> proj (&project());
@@ -679,7 +742,9 @@ void ChannelList::sessionProjectChanged()
 
 void ChannelList::rebuild()
 {
-    const auto channels = session.project().getChannels();
+    // Instrument channels, then audio tracks (FL's audio clip channels).
+    auto channels = session.project().getChannels();
+    channels.addArray (session.project().getAudioTracks());
     bool same = channels.size() == rows.size();
 
     for (int i = 0; same && i < channels.size(); ++i)
@@ -782,7 +847,7 @@ bool ChannelList::keyPressed (const juce::KeyPress& key)
     {
         auto& p = session.project();
 
-        if (auto* t = p.getSelectedChannel())
+        if (auto* t = p.getSelectedAudioTrack() != nullptr ? p.getSelectedAudioTrack() : p.getSelectedChannel())
         {
             p.beginUndoStep();
             p.removeChannel (*t);
@@ -861,8 +926,9 @@ ChannelList::Row* ChannelList::rowAt (juce::Point<int> p) const
     if (! viewport.getBounds().contains (p))
         return nullptr;
 
+    // Samples drop onto instrument channels; an audio track's row is "below the channels".
     for (auto* row : rows)
-        if (getLocalArea (row, row->getLocalBounds()).contains (p))
+        if (! row->isAudio() && getLocalArea (row, row->getLocalBounds()).contains (p))
             return row;
 
     return nullptr;

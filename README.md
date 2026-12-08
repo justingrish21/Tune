@@ -3,10 +3,10 @@
 A free, cross-platform digital audio workstation for Windows and macOS, with an
 FL Studio-style workflow and a clean, Apple-like design.
 
-> Early development. Phases 1 to 5 are done: the app shell, VST3/AU plugin hosting with
+> Early development. Phases 1 to 6 are done: the app shell, VST3/AU plugin hosting with
 > an effect chain per channel, FL Studio-style patterns with a channel rack step sequencer
-> and a piano roll, a playlist to arrange patterns into a song and export it as WAV, and a
-> mixer with built-in effects. Audio recording comes next.
+> and a piano roll, a playlist to arrange patterns and audio into a song and export it as
+> WAV, a mixer with built-in effects, and audio recording. Tune's own instruments come next.
 
 ## What works now
 
@@ -39,6 +39,12 @@ FL Studio-style workflow and a clean, Apple-like design.
   Filter (low- or high-pass).
 - Freeze a channel to free its plugins' CPU, or bounce its pattern to a sample on a new
   sampler channel.
+- Audio: record from your audio interface into armed audio tracks (Alt+R, or the record
+  button), with input monitoring, punch in/out over a time selection dragged in the playlist
+  ruler, and loop recording that keeps every pass as a take. Import or drop audio files on
+  the playlist. Audio clips show their waveform; trim either edge, drag fade handles, and
+  change gain, pitch (keeping the length), reverse, or follow the project tempo. The slicer
+  cuts clips on the grid or at their hits.
 - Detach the playlist, channel rack, piano roll or mixer into windows of their own (Shift+F5/F6/F7/F9).
 - Export WAV (Ctrl+R): the song or the current pattern, 44.1 to 96 kHz, 16/24/32-bit.
 - Play the selected channel from the computer keyboard (FL's layout) or any MIDI input.

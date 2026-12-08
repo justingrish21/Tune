@@ -119,9 +119,12 @@ TEST_CASE ("Steps turn notes on and off in the channel's pattern clip", "[patter
 
     SECTION ("steps are announced as note changes, not structure changes")
     {
-        test::pumpMessages();
+        // Let the channel's own asynchronous setup (track sort, plugin init) land first: on a
+        // slow machine it can still be arriving and would count as a structure change.
         NotesListener listener;
         p->addListener (&listener);
+        test::pumpMessages (500);
+        listener.notes = listener.structure = 0;
 
         p->beginUndoStep();
         p->setStep (track, 8, true);

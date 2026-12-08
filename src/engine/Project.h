@@ -195,8 +195,12 @@ public:
     void setSelectedChannel (te::AudioTrack*);
 
     /// What the inspector shows: the selected channel, or a mixer track picked in the mixer
-    /// (an insert or the master). Selecting a channel ends the mixer selection. Not undoable.
+    /// (an insert or the master), or an audio track picked in the channel rack. Selecting
+    /// one ends the others. Not undoable.
     bool isMixerTrackSelected() const;
+    /// The audio track picked in the rack (its effects show in the inspector), or null.
+    te::AudioTrack* getSelectedAudioTrack() const;
+    void setSelectedAudioTrack (te::AudioTrack*);
     /// The selected insert, or null for the master (or when no mixer track is selected).
     te::AudioTrack* getSelectedMixerTrack() const;
     void setSelectedMixerTrack (te::AudioTrack* insertOrNullForMaster);
@@ -471,6 +475,7 @@ private:
     SongEndWatcher songEndWatcher { *this };
     te::EditItemID selectedChannelID;
     te::EditItemID selectedMixerTrackID;   // the master: invalid ID with mixerSelected
+    te::EditItemID selectedAudioTrackID;   // valid while an audio track is the selection
 
     // Recording (ProjectAudio.cpp): not saved, not edits.
     te::EditItemID armedTrackID;

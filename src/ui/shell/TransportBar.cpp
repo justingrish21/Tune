@@ -70,6 +70,8 @@ TransportBar::TransportBar (Session& s, juce::ApplicationCommandManager& cm)
     addAndMakeVisible (*modeSwitch);
 
     playButton.onClick          = [this] { invoke (commands::playStop); };
+    recordButton.onClick        = [this] { invoke (commands::toggleRecord); };
+    recordButton.setOnColour (colours().danger);
     loopButton.onClick          = [this] { invoke (commands::toggleLoop); };
     metronomeButton.onClick     = [this] { invoke (commands::toggleMetronome); };
     undoButton.onClick          = [this] { invoke (commands::undo); };
@@ -79,7 +81,7 @@ TransportBar::TransportBar (Session& s, juce::ApplicationCommandManager& cm)
     appearanceButton.onClick    = [this] { invoke (commands::toggleAppearance); };
     settingsButton.onClick      = [this] { invoke (commands::showAudioSettings); };
 
-    for (auto* b : { &playButton, &loopButton, &metronomeButton, &undoButton, &redoButton,
+    for (auto* b : { &playButton, &recordButton, &loopButton, &metronomeButton, &undoButton, &redoButton,
                      &browserButton, &inspectorButton, &appearanceButton, &settingsButton })
         addAndMakeVisible (b);
 
@@ -169,6 +171,7 @@ void TransportBar::setCommandTooltip (IconButton& b, int commandID)
 void TransportBar::updateTooltips()
 {
     setCommandTooltip (playButton, commands::playStop);
+    setCommandTooltip (recordButton, commands::toggleRecord);
     setCommandTooltip (loopButton, commands::toggleLoop);
     setCommandTooltip (metronomeButton, commands::toggleMetronome);
 
@@ -229,6 +232,7 @@ void TransportBar::refreshButtons()
 
     playButton.setIcon (playing ? "square" : "play");
     playButton.setToggleState (playing, juce::dontSendNotification);
+    recordButton.setToggleState (p.isRecording(), juce::dontSendNotification);
     metronomeButton.setToggleState (p.isMetronomeEnabled(), juce::dontSendNotification);
     loopButton.setToggleState (p.isLoopEnabled(), juce::dontSendNotification);
     loopButton.setEnabled (p.getPlayMode() == Project::PlayMode::song);
@@ -271,6 +275,7 @@ void TransportBar::timerCallback()
 
 void TransportBar::lookAndFeelChanged()
 {
+    recordButton.setOnColour (colours().danger);
     refreshButtons();
     repaint();
 }
@@ -332,6 +337,7 @@ void TransportBar::resized()
     auto captionFor = [&] (juce::Rectangle<int> field) { return juce::Rectangle<int> (field.getX(), field.getBottom() + 1, field.getWidth(), 12); };
 
     playButton.setBounds (r.removeFromLeft (44).withSizeKeepingCentre (44, 36));
+    recordButton.setBounds (r.removeFromLeft (34).withSizeKeepingCentre (30, 30));
     r.removeFromLeft (metrics::m);
 
     auto mode = r.removeFromLeft (84).withY (fieldY).withHeight (fieldH);

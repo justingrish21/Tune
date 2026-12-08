@@ -199,6 +199,28 @@ TEST_CASE ("Audio clip reverse, pitch and tempo-following settings stick and und
     CHECK (clip->getPosition().getLength().inSeconds() == Catch::Approx (4.0).margin (0.05));
 }
 
+TEST_CASE ("Hits in a reversed clip are found where they play", "[audio]")
+{
+    test::TempFolder temp;
+    auto p = Project::createNew (test::engine());
+    // Bursts at 0, 0.5, 1, 1.25 and 1.5 s of a 2 s file play, reversed, from 0.48, 0.73,
+    // 0.98, 1.48 and 1.98 s: beats 0.96, 1.46, 1.96, 2.96 and 3.96 at 120 bpm.
+    auto wav = hits (temp.folder.getChildFile ("Drums.wav"), 2.0, { 0.0, 0.5, 1.0, 1.25, 1.5 });
+    juce::String error;
+    auto* clip = p->addAudioClip (wav, 0, 0.0, error);
+    REQUIRE (clip != nullptr);
+
+    p->setAudioClipReversed (*clip, true);
+    test::pumpMessages (500);
+    REQUIRE (clip->getAudioFile().getFile() != wav);
+
+    const auto transients = p->findTransients (*clip);
+    REQUIRE (transients.size() == 5);
+    CHECK (transients[0] == Catch::Approx (0.96).margin (0.03));
+    CHECK (transients[3] == Catch::Approx (2.96).margin (0.03));
+    CHECK (transients[4] == Catch::Approx (3.96).margin (0.03));
+}
+
 TEST_CASE ("The slicer cuts audio clips on the beat grid or at hits, without moving the audio", "[audio][render][undo]")
 {
     test::TempFolder temp;
@@ -389,7 +411,6 @@ TEST_CASE ("Punch records only inside the time selection", "[audio][recording]")
     auto clips = p->getAudioClips();
     REQUIRE (clips.size() == 1);
     const auto range = clips[0]->getPosition().time;
-    WARN ("punched " << range.getStart().inSeconds() << " to " << range.getEnd().inSeconds());
     CHECK (range.getStart().inSeconds() == Catch::Approx (1.0).margin (0.05));
     CHECK (range.getEnd().inSeconds() == Catch::Approx (2.0).margin (0.05));
 }

@@ -303,10 +303,11 @@ void Project::setSelectedMixerTrack (te::AudioTrack* insert)
 
     const auto newID = insert != nullptr ? insert->itemID : te::EditItemID();
 
-    if (! mixerSelected || newID != selectedMixerTrackID)
+    if (! mixerSelected || newID != selectedMixerTrackID || selectedAudioTrackID.isValid())
     {
         mixerSelected = true;
         selectedMixerTrackID = newID;
+        selectedAudioTrackID = {};
         selectionDirty = true;
         triggerAsyncUpdate();
     }
@@ -317,10 +318,36 @@ te::PluginList& Project::getMixerPluginList (te::AudioTrack* insert) const
     return insert != nullptr ? insert->pluginList : edit->getMasterPluginList();
 }
 
+te::AudioTrack* Project::getSelectedAudioTrack() const
+{
+    if (! selectedAudioTrackID.isValid())
+        return nullptr;
+
+    for (auto* t : getAudioTracks())
+        if (t->itemID == selectedAudioTrackID)
+            return t;
+
+    return nullptr;
+}
+
+void Project::setSelectedAudioTrack (te::AudioTrack* track)
+{
+    if (track == nullptr || ! isAudioTrack (*track) || track->itemID == selectedAudioTrackID)
+        return;
+
+    selectedAudioTrackID = track->itemID;
+    mixerSelected = false;
+    selectionDirty = true;
+    triggerAsyncUpdate();
+}
+
 te::PluginList* Project::getSelectedEffectList() const
 {
     if (isMixerTrackSelected())
         return &getMixerPluginList (getSelectedMixerTrack());
+
+    if (auto* audio = getSelectedAudioTrack())
+        return &audio->pluginList;
 
     if (auto* channel = getSelectedChannel())
         return &channel->pluginList;
@@ -332,6 +359,9 @@ juce::String Project::getSelectedEffectListName() const
 {
     if (isMixerTrackSelected())
         return getSelectedMixerTrack() != nullptr ? getSelectedMixerTrack()->getName() : juce::String ("Master");
+
+    if (auto* audio = getSelectedAudioTrack())
+        return audio->getName();
 
     auto* channel = getSelectedChannel();
     return channel != nullptr ? channel->getName() : juce::String();

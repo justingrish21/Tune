@@ -9,7 +9,7 @@
 namespace tune::ui
 {
 /**
-    The bar across the top: play/stop, position, tempo, time signature, the pattern
+    The bar across the top: play/stop, record, position, tempo, time signature, the pattern
     selector and pattern length, metronome,
     undo/redo, CPU load, master level, and the panel and appearance toggles.
     Buttons invoke application commands, so each does exactly what its shortcut does.
@@ -40,6 +40,7 @@ private:
     juce::ApplicationCommandManager& commands;
 
     IconButton playButton { "play", "Play / Stop", IconButton::Style::filled };
+    IconButton recordButton { "circle", "Record" };
     IconButton loopButton { "repeat", "Loop Song" };
     IconButton metronomeButton { "metronome", "Metronome" };
     IconButton undoButton { "undo-2", "Undo" };

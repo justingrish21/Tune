@@ -703,10 +703,11 @@ void Project::setSelectedChannel (te::AudioTrack* track)
 {
     auto newID = track != nullptr ? track->itemID : te::EditItemID();
 
-    if (newID != selectedChannelID || mixerSelected)
+    if (newID != selectedChannelID || mixerSelected || selectedAudioTrackID.isValid())
     {
         selectedChannelID = newID;
         mixerSelected = false;
+        selectedAudioTrackID = {};
         selectionDirty = true;
         triggerAsyncUpdate();
     }
@@ -725,6 +726,16 @@ static bool isInputRouting (juce::ValueTree t)
 {
     for (; t.isValid(); t = t.getParent())
         if (t.hasType (te::IDs::INPUTDEVICES) || t.hasType (te::IDs::INPUTDEVICE) || t.hasType (te::IDs::INPUTDEVICEDESTINATION))
+            return true;
+
+    return false;
+}
+
+/// An audio clip (a wave clip in the playlist) or something inside one (its takes, say).
+static bool isAudioClipData (juce::ValueTree t)
+{
+    for (; t.isValid() && ! t.hasType (te::IDs::TRACK); t = t.getParent())
+        if (t.hasType (te::IDs::AUDIOCLIP))
             return true;
 
     return false;
@@ -789,6 +800,12 @@ void Project::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Ident
     {
         notesDirty = true;
     }
+    else if (isAudioClipData (tree))
+    {
+        // Audio clips are the song too: its length (and so the loop) can change.
+        syncTimeline();
+        playlistDirty = transportDirty = true;
+    }
     else if (property == te::IDs::name || property == te::IDs::colour || property == te::IDs::mute
               || property == te::IDs::solo || property == te::IDs::enabled)
     {
@@ -821,6 +838,11 @@ void Project::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& chi
         patternsDirty = notesDirty = transportDirty = true;
     }
     else if (parent.hasType (ids::PLAYLIST))
+    {
+        syncTimeline();
+        playlistDirty = transportDirty = true;
+    }
+    else if (isAudioClipData (child) || isAudioClipData (parent))
     {
         syncTimeline();
         playlistDirty = transportDirty = true;
@@ -862,8 +884,20 @@ void Project::valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree& c
         syncTimeline();
         playlistDirty = transportDirty = true;
     }
+    else if (isAudioClipData (child) || isAudioClipData (parent))
+    {
+        syncTimeline();
+        playlistDirty = transportDirty = true;
+    }
     else
     {
+        // A track going takes its audio clips (if any) out of the song.
+        if (child.hasType (te::IDs::TRACK))
+        {
+            syncTimeline();
+            playlistDirty = transportDirty = true;
+        }
+
         (isNoteData (parent, child) ? notesDirty : structureDirty) = true;
     }
 

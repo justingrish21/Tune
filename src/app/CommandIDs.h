@@ -44,6 +44,23 @@ enum : int
     freezeChannel,
     bounceChannel,
 
+    // Audio: recording, and the selected audio clips in the playlist
+    toggleRecord,
+    togglePunch,
+    toggleInputMonitoring,
+    addAudioTrack,
+    importAudio,
+    reverseAudio,
+    followTempo,
+    sliceAudioOnGrid,
+    sliceAudioAtHits,
+    pitchAudioUp,
+    pitchAudioDown,
+    gainAudioUp,
+    gainAudioDown,
+    nextTake,
+    previousTake,
+
     // Patterns
     newPattern,
     clonePattern,

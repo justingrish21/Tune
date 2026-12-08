@@ -35,7 +35,8 @@ resources/AppIcon.svg   the app icon (source of the .icns/.ico)
 src/engine/             tune_core: no UI. TuneEngine, Project (+ ProjectPatterns, ProjectPlaylist, ProjectIDs), PluginCatalog,
                         PluginScanner (out-of-process scan helper), ProcessUtils, CrashLog, Autosave, LiveInput,
                         SamplerPlugin (Tune's sampler), SamplePreview, SampleLibrary, Music.h, ProjectMixer
-                        (inserts, sends, freeze/bounce), BuiltInEffects, LimiterPlugin, StereoDelayPlugin
+                        (inserts, sends, freeze/bounce), ProjectAudio (audio clips, recording, takes, slicer),
+                        BuiltInEffects, LimiterPlugin, StereoDelayPlugin
 src/app/                Main, Session (open/save/recovery), MainComponent (commands, menus), ComputerKeyboard,
                         PluginWindowKeys, CrashReporter ("Tune quit unexpectedly" window)
 src/ui/design/          Theme (palette, metrics), Fonts, Icons, TuneLookAndFeel
@@ -281,6 +282,35 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
   128-sample blocks and reports time per block against the real-time budget; CI runs it on
   the Release builds and posts the figure on the run's summary page. Hidden from the default
   run (Debug numbers mean nothing).
+- Audio clips (`ProjectAudio.cpp`): `te::WaveAudioClip`s on audio tracks marked `tuneAudio`
+  (one per imported file or recording; shown in the channel rack after the channels, with an
+  arm button and no steps). The playlist lane is the clip property `tuneLane`; positions are
+  song time, so audio plays in song mode. Every edit goes through the undo manager.
+  - Tracktion's proxy path (`usesTimeStretchedProxy`) leaves the time-stretcher's latency
+    uncompensated (the audio comes about 0.1 s late), so every clip gets
+    `setUsesProxy (false)` and stretches in real time, which primes the latency away.
+  - A clip's `getLoopInfo()` guesses a tempo for any file. Whether a file is a loop comes from
+    its metadata: `te::AudioFile (...).getInfo().loopInfo.isLoopable()`.
+  - Reverse renders a reversed copy of the source; `clip.getAudioFile()` is that copy (draw and
+    analyse it, not `getOriginalFile()`).
+  - Waveforms: `te::SmartThumbnail` per file, drawn with `drawChannels` for the visible part.
+- Recording: arm one audio track (`setArmedTrack`); Record plays the song from the play
+  position and lands a clip on the first lane free there. Monitoring is `automatic` (input
+  heard while armed). Files go to `<project> Recordings/` (Documents/Tune/Recordings when
+  unsaved). `stopRecording` holds an `UndoTransactionInhibitor` for 500 ms so the clip and
+  Tracktion's late re-sort are one undo step.
+  - Punch records inside the transport loop range, which is the playlist's **time selection**
+    (drag in the ruler; saved, not undoable; song mode loops over it). Punch needs a
+    selection and starts playback a bar before it.
+  - Loop recording (song loop on, punch off, loop of at least 2 s: Tracktion refuses
+    shorter, and can't loop and punch at once) keeps each pass as a take: "X Take 1.wav" plus
+    `_take_N` files listed in the clip's TAKES tree. `WaveAudioClip::setCurrentTake` needs
+    Tracktion ProjectItems and drops takes it can't resolve, so Tune switches takes by file:
+    `SourceFileReference::findFileFromString` on each take, then
+    `getSourceFileReference().setToFile (file, PathStyle::chooseBest, false)`.
+- A clip re-sort also shifts the track's other children (PLUGIN, CLIPSLOTS...), so
+  `valueTreeChildOrderChanged` counts a reorder as a structure change only when a child passes
+  another of its own type; otherwise every clip move would rebuild the channel rack.
 - Real-plugin render test: `tune_tests "[external]"` loads Surge XT (or the VST3 in
   `TUNE_TEST_INSTRUMENT`), plays a note offline and checks the output isn't silent. Hidden
   from the default run and CI, which have no plugins installed.
@@ -322,6 +352,14 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | Route selected channel to a new insert | Ctrl+Shift+L |
 | Mixer: select previous / next strip, rename, delete insert | Left / Right, double-click the name, Delete |
 | Freeze (or unfreeze) channel / Bounce pattern to sampler | Alt+Shift+F / Alt+Shift+B |
+| Record / Punch in-out / Monitor input | Alt+R / Alt+P / Alt+I |
+| Add audio track / Import audio | Ctrl+Shift+T / Ctrl+Shift+E |
+| Selected audio clips: reverse / follow tempo | Alt+Shift+R / Alt+Shift+T |
+| Selected audio clips: pitch up / down a semitone | Alt+Shift+Up / Alt+Shift+Down |
+| Selected audio clips: gain up / down 1 dB | Alt+Shift+Page Up / Alt+Shift+Page Down |
+| Selected audio clips: next / previous take | Alt+Shift+Right / Alt+Shift+Left |
+| Selected audio clips: slice on the grid / at hits | Alt+Shift+G / Alt+Shift+H |
+| Playlist ruler: time selection / clear it | drag / double-click (Escape clears clips, then it) |
 | Quit | Cmd+Q on the Mac, Alt+F4 elsewhere (Ctrl+Q is Quantize) |
 | About Tune | F1 (app menu on the Mac, Options elsewhere) |
 | Playlist or piano roll zoom in / out | Ctrl+= / Ctrl+- (or Ctrl+scroll) |
@@ -356,7 +394,8 @@ disabled plugins and custom folders.
 3. Channel rack, step sequencer, piano roll, multiple patterns. **(done)**
 4. Playlist / arrangement, detachable editors, WAV export. **(done)**
 5. Mixer and effects, freeze/bounce. **(done)**
-6. Audio recording, sampler, file browser (the Record button arrives here).
+6. Audio recording (monitoring, punch, loop takes), audio clips (trim, fade, gain, reverse,
+   stretch/pitch), slicer. **(done)**
 7. Tune's own plugins.
 
 ## Commits

@@ -309,7 +309,7 @@ juce::Array<double> Project::findTransients (te::WaveAudioClip& clip, float sens
     // Energy onsets: short-window RMS against the recent average; a hit is a jump well above
     // it, at least 60 ms after the last one. Good enough for drums and plucks.
     juce::Array<double> result;
-    auto source = clip.getOriginalFile();
+    auto source = clip.getAudioFile().getFile();   // the reversed render for a reversed clip
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (source));

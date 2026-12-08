@@ -392,9 +392,10 @@ void Inspector::rebuild()
 {
     auto& p = session.project();
     const bool mixer = p.isMixerTrackSelected();
-    track = mixer ? p.getSelectedMixerTrack() : p.getSelectedChannel();
+    auto* audio = mixer ? nullptr : p.getSelectedAudioTrack();
+    track = mixer ? p.getSelectedMixerTrack() : audio != nullptr ? audio : p.getSelectedChannel();
     showingMaster = mixer && track == nullptr;
-    showingChannel = ! mixer && track != nullptr;
+    showingChannel = ! mixer && audio == nullptr && track != nullptr;
 
     instrumentSlot.reset();
     effectSlots.clear();
@@ -413,7 +414,7 @@ void Inspector::rebuild()
         for (int i = 0; i < effects.size(); ++i)
             addAndMakeVisible (effectSlots.add (new Slot (*this, *effects[i], true, i)));
 
-        const auto what = showingChannel ? juce::String ("channel") : juce::String ("mixer track");
+        const auto what = showingChannel ? juce::String ("channel") : track != nullptr && Project::isAudioTrack (*track) ? juce::String ("audio track") : juce::String ("mixer track");
         addEffectButton.setEnabled (effects.size() < Project::maxEffectSlots);
         addEffectButton.setTooltip (effects.size() < Project::maxEffectSlots ? "Add an effect to this " + what
                                                                              : juce::String ("All ten effect slots are in use"));
@@ -514,6 +515,7 @@ void Inspector::updateLatency()
         text = seconds > 0.0005 ? "Plugin latency " + juce::String (seconds * 1000.0, 1)
                                     + " ms, compensated automatically."
                                 : showingChannel ? juce::String ("No plugin latency on this channel.")
+                                : track != nullptr && Project::isAudioTrack (*track) ? juce::String ("No plugin latency on this audio track.")
                                                  : juce::String ("No plugin latency on this mixer track.");
     }
 
@@ -607,7 +609,7 @@ void Inspector::paint (juce::Graphics& g)
         auto area = getLocalBounds().reduced (metrics::xl).withSizeKeepingCentre (getWidth() - 2 * metrics::xl, 80);
         g.setColour (c.textSecondary);
         g.setFont (fonts::regular (fonts::body));
-        g.drawFittedText ("Select a channel or a mixer track to see its effects.", area, juce::Justification::centred, 3);
+        g.drawFittedText ("Select a channel, an audio track or a mixer track to see its effects.", area, juce::Justification::centred, 3);
         return;
     }
 
@@ -619,6 +621,7 @@ void Inspector::paint (juce::Graphics& g)
 
     auto& p = session.project();
     const auto kind = showingChannel ? juce::String()
+                    : track != nullptr && Project::isAudioTrack (*track) ? juce::String ("Audio track")
                     : showingMaster  ? juce::String ("Mixer")
                                      : "Mixer insert " + mixerTrackNumber (p, track.get());
     auto nameArea = kind.isEmpty() ? h : h.withTrimmedBottom (h.getHeight() / 2 - 2);
