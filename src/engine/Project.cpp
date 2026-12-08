@@ -211,8 +211,27 @@ void Project::flushPluginState()
 void Project::beginUndoStep()   { edit->getUndoManager().beginNewTransaction(); }
 bool Project::canUndo() const   { return edit->getUndoManager().canUndo(); }
 bool Project::canRedo() const   { return edit->getUndoManager().canRedo(); }
-void Project::undo()            { edit->undo(); }
-void Project::redo()            { edit->redo(); }
+void Project::undo()            { edit->undo(); refreshParametersFromState(); }
+void Project::redo()            { edit->redo(); refreshParametersFromState(); }
+
+void Project::refreshParametersFromState()
+{
+    // Undo and redo put parameter values back in the saved state, but Tracktion's parameters
+    // don't re-read it (a property change might come from automation). Without this the
+    // fader or knob moves back while the sound keeps the undone value.
+    auto& um = edit->getUndoManager();
+    um.beginNewTransaction();
+
+    for (auto* plugin : te::getAllPlugins (*edit, true))
+        for (auto* param : plugin->getAutomatableParameters())
+            param->updateFromAttachedValue();
+
+    // A value the undo took out of the state (never set before) reads back as its default, and
+    // the parameter writes that default back explicitly, as a new undo action that would wipe
+    // the redo history. Take it out again: the value is the same either way.
+    if (um.getNumActionsInCurrentTransaction() > 0)
+        um.undoCurrentTransactionOnly();
+}
 
 //==============================================================================
 void Project::play()
@@ -577,7 +596,8 @@ static bool isChannelInternalPlugin (te::Plugin& p)
     return dynamic_cast<te::VolumeAndPanPlugin*> (&p) != nullptr
         || dynamic_cast<te::LevelMeterPlugin*> (&p) != nullptr
         || dynamic_cast<te::AuxSendPlugin*> (&p) != nullptr
-        || dynamic_cast<te::AuxReturnPlugin*> (&p) != nullptr;
+        || dynamic_cast<te::AuxReturnPlugin*> (&p) != nullptr
+        || dynamic_cast<te::FreezePointPlugin*> (&p) != nullptr;   // added by freezing
 }
 
 juce::Array<te::Plugin*> Project::getEffects (te::PluginList& list) const
@@ -605,7 +625,7 @@ int Project::findFirstInternalPluginIndex (te::PluginList& list) const
     for (auto* p : list)
     {
         if (dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr || dynamic_cast<te::LevelMeterPlugin*> (p) != nullptr
-             || dynamic_cast<te::AuxSendPlugin*> (p) != nullptr)
+             || dynamic_cast<te::AuxSendPlugin*> (p) != nullptr || dynamic_cast<te::FreezePointPlugin*> (p) != nullptr)
             return i;
 
         ++i;
@@ -616,6 +636,12 @@ int Project::findFirstInternalPluginIndex (te::PluginList& list) const
 
 te::Plugin* Project::addEffect (te::PluginList& list, const juce::PluginDescription& desc, juce::String& error)
 {
+    if (auto* owner = dynamic_cast<te::AudioTrack*> (list.getOwnerTrack()); owner != nullptr && isChannelFrozen (*owner))
+    {
+        error = owner->getName() + " is frozen. Unfreeze it to change its effects.";
+        return nullptr;
+    }
+
     if (getEffects (list).size() >= maxEffectSlots)
     {
         error = "Each mixer track holds up to " + juce::String (maxEffectSlots) + " effects.";
@@ -674,9 +700,10 @@ void Project::setSelectedChannel (te::AudioTrack* track)
 {
     auto newID = track != nullptr ? track->itemID : te::EditItemID();
 
-    if (newID != selectedChannelID)
+    if (newID != selectedChannelID || mixerSelected)
     {
         selectedChannelID = newID;
+        mixerSelected = false;
         selectionDirty = true;
         triggerAsyncUpdate();
     }

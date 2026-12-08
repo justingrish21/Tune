@@ -54,6 +54,13 @@ void LevelMeter::tick()
     readings[0] = client.getAndClearAudioLevel (0).dB;
     readings[1] = client.getNumChannelsUsed() > 1 ? client.getAndClearAudioLevel (1).dB : readings[0];
 
+    if (postGainDb != nullptr)
+    {
+        const auto gain = postGainDb();
+        for (auto& r : readings)
+            r = gain <= -96.0f ? -100.0f : juce::jmax (-100.0f, r + gain);
+    }
+
     for (int ch = 0; ch < 2; ++ch)
     {
         const auto reading = readings[(size_t) ch];

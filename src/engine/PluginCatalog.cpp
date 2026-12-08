@@ -1,4 +1,5 @@
 #include "PluginCatalog.h"
+#include "BuiltInEffects.h"
 
 namespace tune
 {
@@ -130,6 +131,9 @@ juce::Array<juce::PluginDescription> PluginCatalog::getPlugins() const
         if (d.pluginFormatName == "VST3" || d.pluginFormatName == "AudioUnit")
             result.add (d);
 
+    // Tune's own effects, listed like installed ones.
+    result.addArray (builtin::getEffects());
+
     std::sort (result.begin(), result.end(), [] (const auto& a, const auto& b)
     {
         return a.name.compareNatural (b.name, false) < 0;
@@ -161,6 +165,9 @@ juce::String PluginCatalog::categoryOf (const juce::PluginDescription& d)
 
 juce::String PluginCatalog::formatLabelOf (const juce::PluginDescription& d)
 {
+    if (builtin::isBuiltIn (d))
+        return "Built-in";
+
     return d.pluginFormatName == "AudioUnit" ? juce::String ("AU") : d.pluginFormatName;
 }
 

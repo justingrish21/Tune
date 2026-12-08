@@ -19,6 +19,10 @@ public:
     /// keepAlive holds the plugin that owns the measurer so it can't disappear underneath us.
     void setSource (te::LevelMeasurer*, te::Plugin::Ptr keepAlive = {});
 
+    /// Gain applied after the measuring point, in dB, polled each frame: shows the level after
+    /// it. (The master meter sits before Tracktion's master fader.)
+    std::function<float()> postGainDb;
+
     void paint (juce::Graphics&) override;
 
 private:

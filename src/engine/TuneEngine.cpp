@@ -2,6 +2,8 @@
 #include "PluginCatalog.h"
 #include "PluginScanner.h"
 #include "SamplerPlugin.h"
+#include "LimiterPlugin.h"
+#include "StereoDelayPlugin.h"
 #include "SamplePreview.h"
 #include "SampleLibrary.h"
 
@@ -85,11 +87,14 @@ TuneEngine::TuneEngine (Options options)
     behaviour = b.get();
 
     engine = std::make_unique<te::Engine> (std::make_unique<TunePropertyStorage> (settingsFolder),
-                                           std::move (options.uiBehaviour),
+                                           options.uiBehaviour != nullptr ? std::move (options.uiBehaviour)
+                                                                          : std::make_unique<BasicUIBehaviour>(),
                                            std::move (b));
 
     // Tune's own instruments.
     engine->getPluginManager().createBuiltInType<SamplerPlugin>();
+    engine->getPluginManager().createBuiltInType<LimiterPlugin>();
+    engine->getPluginManager().createBuiltInType<StereoDelayPlugin>();
 
     // Tune's own out-of-process scanner (timeouts, quiet helper exit) instead of Tracktion's.
     if (scanOutOfProcess)
@@ -219,3 +224,10 @@ float TuneEngine::getCpuUsage() const
 }
 
 } // namespace tune
+
+//==============================================================================
+void tune::BasicUIBehaviour::runTaskWithProgressBar (te::ThreadPoolJobWithProgress& job)
+{
+    while (job.runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain)
+    {}
+}

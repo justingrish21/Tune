@@ -34,16 +34,17 @@ resources/fonts, icons  Inter (OFL) and Lucide (ISC) - embedded as TuneBinaryDat
 resources/AppIcon.svg   the app icon (source of the .icns/.ico)
 src/engine/             tune_core: no UI. TuneEngine, Project (+ ProjectPatterns, ProjectPlaylist, ProjectIDs), PluginCatalog,
                         PluginScanner (out-of-process scan helper), ProcessUtils, CrashLog, Autosave, LiveInput,
-                        SamplerPlugin (Tune's sampler), SamplePreview, SampleLibrary, Music.h
+                        SamplerPlugin (Tune's sampler), SamplePreview, SampleLibrary, Music.h, ProjectMixer
+                        (inserts, sends, freeze/bounce), BuiltInEffects, LimiterPlugin, StereoDelayPlugin
 src/app/                Main, Session (open/save/recovery), MainComponent (commands, menus), ComputerKeyboard,
                         PluginWindowKeys, CrashReporter ("Tune quit unexpectedly" window)
 src/ui/design/          Theme (palette, metrics), Fonts, Icons, TuneLookAndFeel
 src/ui/controls/        IconButton, ValueField, Knob, Fader, LevelMeter, ReadoutBubble, SearchField
 src/ui/shell/           TransportBar, PatternSelector, StatusBar, Workspace (the panes, detachable), Playlist,
                         ChannelList (the channel rack), PianoRoll, EditorCommands, Inspector, BrowserPanel
-                        (PluginBrowser + SampleBrowser)
+                        (PluginBrowser + SampleBrowser), Mixer
 src/ui/panels/          AudioSettings, PluginManager, PluginWindow (TuneUIBehaviour), PanelWindow, ExportPanel, AboutPanel,
-                        SamplerEditor
+                        SamplerEditor, EffectEditor (the built-in effects' windows)
 tests/                  Catch2 engine tests (link tune_core)
 ```
 
@@ -88,15 +89,58 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 - Volume/pan parameters follow their CachedValues asynchronously; call
   `AutomatableParameter::updateFromAttachedValue()` after setting one so audio follows at once.
 - Volume and pan changes don't notify `Project::Listener`; the UI polls them.
+- Undo/redo put plugin parameter values back in the state, but Tracktion's parameters don't
+  re-read it (`AutomatableParameter::valueTreePropertyChanged` only notifies), so the
+  control moved back while the sound kept the undone value. `Project::undo`/`redo` call
+  `refreshParametersFromState` (every plugin's `updateFromAttachedValue`). That re-writes a
+  property the undo removed as an explicit default, a new undo action that would wipe redo,
+  so it runs in its own transaction and takes that back with `undoCurrentTransactionOnly()`
+  (which restores the stashed redo history).
 - Plugin windows: `TuneUIBehaviour::createPluginWindow`; open with
   `plugin.windowState->showWindowExplicitly()`, close with `closeWindowExplicitly()`.
 - Plugin scanning runs out of process: the scanner is another instance of Tune
   (`te::PluginManager::startChildProcessPluginScan` in `initialise`), so
   `moreThanOneInstanceAllowed()` must return true.
-- Tracktion's built-in plugins are not offered: they have no editor yet, and showing them
-  without one would be fake UI. Tune's own plugins (`SamplerPlugin`) register with
-  `createBuiltInType` and have an editor through a factory MainComponent sets
+- Built-in effects (`BuiltInEffects`): six, listed with the plugins (format label
+  "Built-in", vendor "Tune"): Channel EQ (`te::EqualiserPlugin`), Compressor
+  (`te::CompressorPlugin`, sidechain through `builtin::setSidechainSource`), Limiter
+  (Tune's `LimiterPlugin`, 1.5 ms look-ahead), Reverb (`te::ReverbPlugin`), Delay (Tune's
+  `StereoDelayPlugin`: Tracktion's `DelayPlugin` calls `ensureMaxBufferSize` on the audio
+  thread, which allocates) and Filter (`te::LowPassPlugin`). Their windows are Tune's
+  (`ui::createEffectEditor`, used by `PluginWindow` when `createEditor` returns null).
+  Tracktion's other built-in plugins are not offered. Tune's own plugins register with
+  `createBuiltInType`; the sampler's editor comes through a factory MainComponent sets
   (`SamplerPlugin::editorFactory`), so the engine stays free of UI.
+- Mixer (`ProjectMixer.cpp`): inserts are audio tracks made on demand (up to 32) and marked
+  as inserts; a channel's output is the `name` of its track's OUTPUTDEVICES/DEVICE child
+  ("track N" by audio-track number, resolved to `destTrackID` at runtime), so routing is
+  undoable and already notifies. Inserts output to the master only. Sends are post-fader
+  (`te::AuxSendPlugin` → `AuxReturnPlugin` on the target insert). The inspector edits the
+  *selected effect list*: a channel's, an insert's or the master's
+  (`Project::getSelectedEffectList`); selecting a channel ends a mixer selection.
+- The master's VolumeAndPan applies a -3 dB pan law at centre, so a 0.25 sine renders at
+  about 0.177. Render tests compare against a reference render rather than absolute levels.
+- Rendering: `te::Renderer::renderToFile (Edit&, File, bool)` unmutes every track (it uses a
+  solo isolator), and `renderToFile (String, Parameters)` needs
+  `UIBehaviour::runTaskWithProgressBar`, which Tracktion leaves unimplemented. Tune's
+  `BasicUIBehaviour` (TuneEngine.h) runs the job synchronously; tests and bounce call
+  `te::render_utils::createRenderTask` directly and loop `runJob()`.
+- Freeze: Tracktion refuses to freeze a track that outputs to another track, so
+  `Project::freezeChannel` points it at the master (no undo) for the duration
+  (`ScopedOutputToMaster`). `frozenIndividually` is set without the undo manager and freezes
+  synchronously (wait cursor), so freeze is not undoable. The freeze point is pre-fader: the
+  fader and pan stay live. A frozen channel refuses new effects.
+- Bounce (`Project::bounceChannel`): renders the current pattern of one channel post-fader,
+  pre-insert, into `<project> Bounces/` next to the project (Documents/Tune/Bounces when
+  unsaved), adds a sampler channel playing it (one note, pitch 60, the pattern's length),
+  routes it to the same insert and mutes the original. Undoable apart from the file.
+- Tracktion's `Edit` starts a new undo transaction 350 ms after the last change
+  (`Edit::UndoTransactionTimer`). Anything that blocks the message thread (a synchronous
+  render) leaves that timer overdue, so it closes the transaction before Tracktion's
+  asynchronous re-sorts land, and an undo then takes back only the re-sort. Hold a
+  `te::Edit::UndoTransactionInhibitor` across it (bounce keeps one for 500 ms).
+- `LevelMeter::postGainDb` offsets the readings: the master meter reads before the master
+  fader, so the transport bar adds `getMasterVolumeDb`.
 - Sampler (`SamplerPlugin`): the sample is read on the message thread and published to the
   audio thread through an atomic pointer; the old one is freed 2 s later by a timer, never on
   the audio thread. The `file` property is the source of truth (undo, project load): a 4 Hz
@@ -273,6 +317,11 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | Piano roll tools: draw, paint, delete, select, slice | Alt+1 … Alt+5 |
 | Piano roll ghost notes / full screen | Alt+G / Ctrl+Shift+F |
 | Clone channel | Alt+C |
+| Mixer (show, hide) / detach | F9 / Shift+F9 |
+| Add insert / Delete selected insert | Ctrl+Shift+I / Alt+Delete |
+| Route selected channel to a new insert | Ctrl+Shift+L |
+| Mixer: select previous / next strip, rename, delete insert | Left / Right, double-click the name, Delete |
+| Freeze (or unfreeze) channel / Bounce pattern to sampler | Alt+Shift+F / Alt+Shift+B |
 | Quit | Cmd+Q on the Mac, Alt+F4 elsewhere (Ctrl+Q is Quantize) |
 | About Tune | F1 (app menu on the Mac, Options elsewhere) |
 | Playlist or piano roll zoom in / out | Ctrl+= / Ctrl+- (or Ctrl+scroll) |
@@ -297,7 +346,7 @@ All in Tracktion's settings file, prefixed `tune.`: `appearance`, `accent`, `sho
 `pane.<...>.detached`, `pane.<...>.window`, `pianoRoll.snap`, `playlist.snap`, `export.sampleRate`,
 `export.bitDepth`, `export.folder`, `window.export`, `firstScanDone`, `midiInputsInitialised`,
 `audioDefaultsApplied`, `reopeningProject`, `browser.tab`, `samples.folders`, `samples.favourites`, `samples.openness`,
-`pianoRoll.tool`, `pianoRoll.ghostNotes`, plus PluginCatalog's favourites,
+`pianoRoll.tool`, `pianoRoll.ghostNotes`, `pane.mixer.*`, plus PluginCatalog's favourites,
 disabled plugins and custom folders.
 
 ## Phases
@@ -306,7 +355,7 @@ disabled plugins and custom folders.
 2. Plugins and a simple channel list: hosting, scanning, browser, inspector, typing keyboard. **(done)**
 3. Channel rack, step sequencer, piano roll, multiple patterns. **(done)**
 4. Playlist / arrangement, detachable editors, WAV export. **(done)**
-5. Mixer and effects, freeze/bounce.
+5. Mixer and effects, freeze/bounce. **(done)**
 6. Audio recording, sampler, file browser (the Record button arrives here).
 7. Tune's own plugins.
 

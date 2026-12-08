@@ -8,6 +8,7 @@ add_executable(tune_tests
     ChannelTests.cpp
     SamplerTests.cpp
     MixerTests.cpp
+    EffectTests.cpp
     ExternalPluginTests.cpp
     LiveInputTests.cpp
     ComputerKeyboardTests.cpp

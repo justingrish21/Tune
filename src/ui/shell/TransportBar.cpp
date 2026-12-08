@@ -192,6 +192,7 @@ void TransportBar::attach()
     auto& p = session.project();
     p.addListener (this);
     masterMeter.setSource (p.getMasterMeter());
+    masterMeter.postGainDb = [this] { return session.project().getMasterVolumeDb(); };
     refreshFields();
     refreshButtons();
     updatePosition();

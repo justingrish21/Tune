@@ -10,6 +10,7 @@
 #include "ui/shell/Playlist.h"
 #include "ui/shell/Workspace.h"
 #include "ui/shell/Inspector.h"
+#include "ui/shell/Mixer.h"
 #include "ui/shell/BrowserPanel.h"
 #include "ui/panels/PanelWindow.h"
 #include "ui/design/Theme.h"
@@ -18,7 +19,7 @@ namespace tune
 {
 /**
     The main window's content: transport bar on top, browser on the left, the editors
-    (playlist, channel rack, piano roll) in the middle, inspector on the right, status bar at the bottom.
+    (playlist, channel rack, piano roll, mixer) in the middle, inspector on the right, status bar at the bottom.
 
     It is also where every command is described (name, shortcut, menu) and performed, and
     it carries out the AppActions the panels ask for.
@@ -65,6 +66,7 @@ public:
     void startRenamingSelectedChannel() override;
     void showPianoRoll() override;
     void flash (const juce::String&) override;
+    void runCommand (int commandID) override    { commandManager.invokeDirectly (commandID, true); }
 
 private:
     Session& session;
@@ -76,6 +78,7 @@ private:
     ui::Playlist playlist;
     ui::ChannelList channels;
     ui::PianoRoll pianoRoll;
+    ui::Mixer mixer;
     ui::Workspace workspace;
     ui::Inspector inspector;
     juce::Viewport inspectorView;

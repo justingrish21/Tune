@@ -32,6 +32,9 @@ struct AppActions
 
     /// A short message in the status bar.
     virtual void flash (const juce::String&) = 0;
+
+    /// Runs one of the commands in CommandIDs.h, as its menu item or shortcut would.
+    virtual void runCommand (int commandID) = 0;
 };
 
 } // namespace tune

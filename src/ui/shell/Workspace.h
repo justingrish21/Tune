@@ -19,7 +19,7 @@ public:
 
     /// Adds an editor; key names its settings ("tune.pane.<key>.*"). Call in display order.
     void addPane (juce::Component&, const juce::String& key, const juce::String& title,
-                  bool shownByDefault, double defaultWeight);
+                  bool shownByDefault, double defaultWeight, int minHeight = 0);
     /// Opens the windows of editors that were detached last time (call once, after addPane).
     void restoreDetached();
 
@@ -51,6 +51,7 @@ private:
         juce::String key, title;
         bool shown;
         double weight;
+        int minHeight = 0;   // kept when there's room for every pane's minimum
         bool detached = false;
         std::unique_ptr<juce::DocumentWindow> window;
     };

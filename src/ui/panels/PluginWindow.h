@@ -1,6 +1,6 @@
 #pragma once
 
-#include "engine/TracktionIncludes.h"
+#include "engine/TuneEngine.h"
 
 namespace tune::ui
 {
@@ -9,11 +9,13 @@ namespace tune::ui
     the plugin's PluginWindowState), remembers where it was, and saves that in the project.
     Opening and closing go through Plugin::showWindowExplicitly / closeWindowExplicitly.
 */
-class TuneUIBehaviour  : public te::UIBehaviour
+class TuneUIBehaviour  : public BasicUIBehaviour
 {
 public:
     std::unique_ptr<juce::Component> createPluginWindow (te::PluginWindowState&) override;
     void recreatePluginWindowContentAsync (te::Plugin&) override;
+    /// Freezing a track: runs to the end with a wait cursor (the transport is stopped meanwhile).
+    void runTaskWithProgressBar (te::ThreadPoolJobWithProgress&) override;
 
     void showWarningAlert (const juce::String& title, const juce::String& message) override;
     void showInfoMessage (const juce::String&) override {}

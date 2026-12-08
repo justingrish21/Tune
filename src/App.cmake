@@ -57,6 +57,7 @@ target_sources(Tune PRIVATE
     ui/shell/EditorCommands.h
     ui/shell/Workspace.h            ui/shell/Workspace.cpp
     ui/shell/Inspector.h            ui/shell/Inspector.cpp
+    ui/shell/Mixer.h                ui/shell/Mixer.cpp
     ui/shell/PluginBrowser.h        ui/shell/PluginBrowser.cpp
     ui/shell/SampleBrowser.h        ui/shell/SampleBrowser.cpp
     ui/shell/BrowserPanel.h         ui/shell/BrowserPanel.cpp
@@ -67,6 +68,7 @@ target_sources(Tune PRIVATE
     ui/panels/PanelWindow.h         ui/panels/PanelWindow.cpp
     ui/panels/AboutPanel.h          ui/panels/AboutPanel.cpp
     ui/panels/SamplerEditor.h       ui/panels/SamplerEditor.cpp
+    ui/panels/EffectEditor.h        ui/panels/EffectEditor.cpp
     ui/panels/ExportPanel.h         ui/panels/ExportPanel.cpp)
 
 # Catching keys before plugin editors get them is platform code.

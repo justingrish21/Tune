@@ -1,6 +1,8 @@
 #include "PluginWindow.h"
 #include "app/CrashReporter.h"
 #include "engine/SamplerPlugin.h"
+#include "engine/BuiltInEffects.h"
+#include "EffectEditor.h"
 
 namespace tune::ui
 {
@@ -52,7 +54,12 @@ namespace
             // a window but shouldn't take the whole app (and the user's project) down with it.
             try
             {
-                setEditor (plugin.createEditor());
+                auto editor = plugin.createEditor();
+
+                if (editor == nullptr)
+                    editor = createEffectEditor (plugin);   // the built-in effects
+
+                setEditor (std::move (editor));
             }
             catch (const std::exception& e)
             {
@@ -182,6 +189,13 @@ void TuneUIBehaviour::recreatePluginWindowContentAsync (te::Plugin& p)
     te::UIBehaviour::recreatePluginWindowContentAsync (p);
 }
 
+void TuneUIBehaviour::runTaskWithProgressBar (te::ThreadPoolJobWithProgress& job)
+{
+    juce::MouseCursor::showWaitCursor();
+    BasicUIBehaviour::runTaskWithProgressBar (job);
+    juce::MouseCursor::hideWaitCursor();
+}
+
 void TuneUIBehaviour::showWarningAlert (const juce::String& title, const juce::String& message)
 {
     juce::AlertWindow::showAsync (juce::MessageBoxOptions::makeOptionsOk (juce::MessageBoxIconType::NoIcon,
@@ -196,9 +210,10 @@ bool TuneUIBehaviour::isPluginWindow (const juce::Component& c)
 juce::String TuneUIBehaviour::windowTitleFor (te::Plugin& p)
 {
     if (auto* track = p.getOwnerTrack())
-        return track->getName() + juce::String (juce::CharPointer_UTF8 (" \xe2\x80\x94 ")) + p.getName();
+        return track->getName() + juce::String (juce::CharPointer_UTF8 (" \xe2\x80\x94 ")) + builtin::nameOf (p);
 
-    return p.getName();
+    // On the master.
+    return "Master" + juce::String (juce::CharPointer_UTF8 (" \xe2\x80\x94 ")) + builtin::nameOf (p);
 }
 
 bool TuneUIBehaviour::hasEditor (te::Plugin& p)
@@ -206,8 +221,9 @@ bool TuneUIBehaviour::hasEditor (te::Plugin& p)
     if (auto* external = dynamic_cast<te::ExternalPlugin*> (&p))
         return external->getAudioPluginInstance() != nullptr;
 
-    // Tune's own sampler has a window; Tracktion's built-in plugins aren't offered here.
-    return dynamic_cast<SamplerPlugin*> (&p) != nullptr;
+    // Tune's sampler and the built-in effects have windows of Tune's; other Tracktion plugins
+    // aren't offered.
+    return dynamic_cast<SamplerPlugin*> (&p) != nullptr || builtin::isBuiltIn (p);
 }
 
 bool TuneUIBehaviour::showEditor (te::Plugin& p)

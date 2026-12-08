@@ -8,7 +8,7 @@ namespace tune::ui
 {
 /**
     The inspector panel: the selected channel's instrument and its effect chain (up to ten
-    slots). Open plugin windows, bypass, reorder (drag the handle), remove, add effects.
+    slots), or, when a mixer track is selected in the mixer, that track's effects and sends. Open plugin windows, bypass, reorder (drag the handle), remove, add effects.
     Shows the chain's latency, which Tracktion compensates automatically.
 */
 class Inspector  : public juce::Component,
@@ -29,15 +29,22 @@ public:
     void resized() override;
 
     class Slot;
+    class SendRow;
 
 private:
     Session& session;
     AppActions& actions;
-    te::AudioTrack::Ptr track;
+    te::AudioTrack::Ptr track;      // the channel or insert shown; null for the master or nothing
+    bool showingChannel = false, showingMaster = false;
+    /// The effect chain shown (null if nothing is).
+    te::PluginList* effectList() const;
     std::unique_ptr<Slot> instrumentSlot;
     juce::OwnedArray<Slot> effectSlots;
     IconButton addEffectButton { "plus", "Add an effect to this channel" };
-    juce::Rectangle<int> headerArea, instrumentHeading, effectsHeading, latencyArea;
+    juce::OwnedArray<SendRow> sendRows;
+    IconButton addSendButton { "plus", "Send this insert to another" };
+    juce::Rectangle<int> headerArea, instrumentHeading, effectsHeading, sendsHeading, latencyArea;
+    void showAddSendMenu();
     juce::String latencyText;
     int dropIndicatorY = -1;
 

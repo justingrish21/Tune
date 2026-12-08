@@ -28,6 +28,7 @@ MainComponent::MainComponent (Session& s, juce::ApplicationCommandManager& cm, C
       playlist (s, *this),
       channels (s, *this),
       pianoRoll (s, *this),
+      mixer (s, *this),
       workspace (s.engine().getSettings()),
       inspector (s, *this),
       statusBar (s, k)
@@ -46,6 +47,7 @@ MainComponent::MainComponent (Session& s, juce::ApplicationCommandManager& cm, C
     workspace.addPane (playlist, "playlist", "Playlist", true, 1.4);
     workspace.addPane (channels, "rack", "Channel Rack", true, 1.0);
     workspace.addPane (pianoRoll, "pianoRoll", "Piano Roll", true, 1.4);
+    workspace.addPane (mixer, "mixer", "Mixer", false, 1.2, ui::Mixer::minimumHeight);
     workspace.commandTarget = this;
     workspace.onWindowCreated = [this] (juce::DocumentWindow& w)
     {
@@ -374,19 +376,20 @@ void MainComponent::addInstrument (const juce::PluginDescription& desc)
 void MainComponent::addEffect (const juce::PluginDescription& desc)
 {
     auto& p = session.project();
-    auto* track = p.getSelectedChannel();
+    auto* list = p.getSelectedEffectList();   // the selected mixer track's, else the channel's
 
-    if (track == nullptr)
+    if (list == nullptr)
     {
-        flash (p.getChannels().isEmpty() ? "Add an instrument first, then add effects to its channel."
-                                         : "Select a channel to add " + desc.name + " to.");
+        flash (p.getChannels().isEmpty() ? "Add an instrument first, or select a mixer track, to add effects."
+                                         : "Select a channel or a mixer track to add " + desc.name + " to.");
         return;
     }
 
+    const auto targetName = p.getSelectedEffectListName();
     juce::String error;
     juce::MouseCursor::showWaitCursor();
     p.beginUndoStep();
-    auto* effect = p.addEffect (*track, desc, error);
+    auto* effect = p.addEffect (*list, desc, error);
     juce::MouseCursor::hideWaitCursor();
 
     if (effect == nullptr)
@@ -395,7 +398,7 @@ void MainComponent::addEffect (const juce::PluginDescription& desc)
         return;
     }
 
-    flash ("Added " + desc.name + " to " + track->getName() + ".");
+    flash ("Added " + desc.name + " to " + targetName + ".");
     session.autosaveNow();
     ui::TuneUIBehaviour::showEditor (*effect);
 }
@@ -412,9 +415,9 @@ void MainComponent::showAddInstrumentMenu (juce::Component* target)
 
 void MainComponent::showAddEffectMenu (juce::Component* target)
 {
-    if (session.project().getSelectedChannel() == nullptr)
+    if (session.project().getSelectedEffectList() == nullptr)
     {
-        flash ("Select a channel first.");
+        flash ("Select a channel or a mixer track first.");
         return;
     }
 
@@ -591,9 +594,10 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& ids)
                     playStop, toggleLoop, toggleSongMode, toggleMetronome,
                     commands::addInstrument, deleteChannel, cloneChannel, renameChannel, selectNextChannel, selectPreviousChannel,
                     commands::showInstrumentWindow, toggleMute, toggleSolo,
+                    commands::addInsert, deleteInsert, routeToNewInsert, commands::freezeChannel, commands::bounceChannel,
                     newPattern, clonePattern, renamePattern, deletePattern, nextPattern, previousPattern,
                     selectAllNotes, cutNotes, copyNotes, pasteNotes, duplicateNotes, quantizeNotes, deleteNotes,
-                    togglePlaylist, toggleChannelRack, togglePianoRoll, detachPlaylist, detachChannelRack, detachPianoRoll,
+                    togglePlaylist, toggleChannelRack, togglePianoRoll, toggleMixer, detachPlaylist, detachChannelRack, detachPianoRoll, detachMixer,
                     togglePianoRollFullScreen, pianoRollDraw, pianoRollPaint, pianoRollErase, pianoRollSelect,
                     pianoRollSlice, toggleGhostNotes,
                     zoomIn, zoomOut,
@@ -613,6 +617,8 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
     auto& p = session.project();
     auto* selected = p.getSelectedChannel();
     const bool hasChannel = selected != nullptr;
+    const bool mixerFocus = p.isMixerTrackSelected();
+    auto* mixerInsert = p.getSelectedMixerTrack();
     auto* ed = editor();
     const auto items = ed != nullptr ? ed->getItemName() : juce::String ("Notes");
 
@@ -688,9 +694,11 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setActive (hasChannel);
             break;
         case renameChannel:
-            info.setInfo ("Rename Channel", "Rename the selected channel", "Channel", 0);
+            // F2 renames what's selected: an insert picked in the mixer, otherwise the channel.
+            info.setInfo (mixerInsert != nullptr ? "Rename Insert" : "Rename Channel",
+                          "Rename the selected channel or insert", "Channel", 0);
             info.addDefaultKeypress (KP::F2Key, 0);
-            info.setActive (hasChannel);
+            info.setActive (mixerInsert != nullptr || (hasChannel && ! mixerFocus));
             break;
         case selectNextChannel:
             info.setInfo ("Select Next Channel", "Select the channel below", "Channel", 0);
@@ -706,16 +714,45 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setActive (hasChannel);
             break;
         case toggleMute:
-            info.setInfo ("Mute", "Mute the selected channel", "Channel", 0);
-            info.addDefaultKeypress ('m', alt);
-            info.setActive (hasChannel);
-            info.setTicked (hasChannel && selected->isMuted (false));
-            break;
         case toggleSolo:
-            info.setInfo ("Solo", "Solo the selected channel", "Channel", 0);
-            info.addDefaultKeypress ('s', alt);
+        {
+            // The selected insert when the mixer has the selection (the master has neither).
+            auto* target = mixerFocus ? mixerInsert : selected;
+            const bool mute = id == toggleMute;
+            info.setInfo (mute ? "Mute" : "Solo", mute ? "Mute the selected channel or insert" : "Solo the selected channel or insert",
+                          "Channel", 0);
+            info.addDefaultKeypress (mute ? 'm' : 's', alt);
+            info.setActive (target != nullptr);
+            info.setTicked (target != nullptr && (mute ? target->isMuted (false) : target->isSolo (false)));
+            break;
+        }
+
+        case commands::addInsert:
+            info.setInfo ("Add Insert", "Add a mixer insert", "Mixer", 0);
+            info.addDefaultKeypress ('i', cmd | shift);
+            info.setActive (p.getInserts().size() < Project::maxInserts);
+            break;
+        case deleteInsert:
+            info.setInfo ("Delete Insert", "Delete the insert selected in the mixer (its channels go to the master)", "Mixer", 0);
+            info.addDefaultKeypress (KP::deleteKey, alt);
+            info.addDefaultKeypress (KP::backspaceKey, alt);
+            info.setActive (mixerInsert != nullptr);
+            break;
+        case routeToNewInsert:
+            info.setInfo ("Route Channel to New Insert", "Give the selected channel an insert of its own", "Mixer", 0);
+            info.addDefaultKeypress ('l', cmd | shift);
+            info.setActive (hasChannel && p.getInserts().size() < Project::maxInserts);
+            break;
+        case commands::freezeChannel:
+            info.setInfo ("Freeze Channel", "Render the selected channel to audio to free its plugins' CPU, or unfreeze it", "Channel", 0);
+            info.addDefaultKeypress ('f', alt | shift);
             info.setActive (hasChannel);
-            info.setTicked (hasChannel && selected->isSolo (false));
+            info.setTicked (hasChannel && p.isChannelFrozen (*selected));
+            break;
+        case commands::bounceChannel:
+            info.setInfo ("Bounce Pattern to Sampler", "Render the selected channel's notes in this pattern to a sample on a new channel", "Channel", 0);
+            info.addDefaultKeypress ('b', alt | shift);
+            info.setActive (hasChannel);
             break;
 
         case newPattern:
@@ -806,6 +843,11 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.addDefaultKeypress (KP::F7Key, shift);
             info.setTicked (workspace.isDetached (pianoRoll));
             break;
+        case detachMixer:
+            info.setInfo ("Detach Mixer", "Put the mixer in a window of its own", "View", 0);
+            info.addDefaultKeypress (KP::F9Key, shift);
+            info.setTicked (workspace.isDetached (mixer));
+            break;
         case togglePianoRollFullScreen:
             info.setInfo ("Full Screen Piano Roll", "Make the piano roll fill the screen, or put it back", "View", 0);
             info.addDefaultKeypress ('f', cmd | shift);
@@ -838,6 +880,11 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Piano Roll", "Show or hide the piano roll", "View", 0);
             info.addDefaultKeypress (KP::F7Key, 0);
             info.setTicked (workspace.isShown (pianoRoll));
+            break;
+        case toggleMixer:
+            info.setInfo ("Mixer", "Show or hide the mixer", "View", 0);
+            info.addDefaultKeypress (KP::F9Key, 0);
+            info.setTicked (workspace.isShown (mixer));
             break;
         case zoomIn:
             info.setInfo ("Zoom In", "Zoom the playlist or piano roll in", "View", 0);
@@ -969,12 +1016,99 @@ bool MainComponent::perform (const InvocationInfo& info)
                     flash ("This project can't hold any more channels.");
             }
             break;
-        case renameChannel:         startRenamingSelectedChannel(); break;
+        case renameChannel:
+            if (p.getSelectedMixerTrack() != nullptr)
+            {
+                if (! workspace.isShown (mixer))
+                    workspace.setShown (mixer, true);
+                mixer.startRenamingSelected();
+            }
+            else
+            {
+                startRenamingSelectedChannel();
+            }
+            break;
         case selectNextChannel:     selectAdjacentChannel (1); break;
         case selectPreviousChannel: selectAdjacentChannel (-1); break;
         case commands::showInstrumentWindow:  showInstrumentWindow(); break;
-        case toggleMute:            if (auto* t = p.getSelectedChannel()) t->setMute (! t->isMuted (false)); break;
-        case toggleSolo:            if (auto* t = p.getSelectedChannel()) t->setSolo (! t->isSolo (false)); break;
+        case toggleMute:
+        case toggleSolo:
+            if (auto* t = p.isMixerTrackSelected() ? p.getSelectedMixerTrack() : p.getSelectedChannel())
+            {
+                if (info.commandID == toggleMute) t->setMute (! t->isMuted (false));
+                else                              t->setSolo (! t->isSolo (false));
+            }
+            break;
+
+        case commands::addInsert:
+        {
+            juce::String error;
+            p.beginUndoStep();
+
+            if (auto* insert = p.addInsert (error))
+            {
+                p.setSelectedMixerTrack (insert);
+                workspace.setShown (mixer, true);
+                flash ("Added " + insert->getName() + ".");
+            }
+            else
+            {
+                flash (error);
+            }
+            break;
+        }
+        case deleteInsert:
+            if (auto* insert = p.getSelectedMixerTrack())
+            {
+                const auto name = insert->getName();
+                p.beginUndoStep();
+                p.removeInsert (*insert);
+                flash ("Deleted " + name + ". Undo brings it back.");
+            }
+            break;
+        case routeToNewInsert:
+            if (auto* t = p.getSelectedChannel())
+                if (ui::routeChannelToNewInsert (session, *this, *t))
+                    workspace.setShown (mixer, true);
+            break;
+        case commands::freezeChannel:
+            if (auto* t = p.getSelectedChannel())
+            {
+                if (p.isChannelFrozen (*t))
+                {
+                    p.unfreezeChannel (*t);
+                    flash ("Unfroze " + t->getName() + ".");
+                }
+                else
+                {
+                    juce::String error;
+
+                    if (p.freezeChannel (*t, error))   // renders now (with a wait cursor)
+                        flash ("Froze " + t->getName() + ": its plugins rest until you unfreeze it.");
+                    else
+                        session.showError ("Couldn't freeze " + t->getName(), error);
+                }
+            }
+            break;
+        case commands::bounceChannel:
+            if (auto* t = p.getSelectedChannel())
+            {
+                // Next to the project file, or in Documents/Tune for a project not saved yet.
+                const auto folder = p.getFile() != juce::File()
+                                      ? p.getFile().getSiblingFile (p.getName() + " Bounces")
+                                      : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Tune").getChildFile ("Bounces");
+                juce::String error;
+                juce::MouseCursor::showWaitCursor();
+                p.beginUndoStep();
+                auto* bounced = p.bounceChannel (*t, folder, error);
+                juce::MouseCursor::hideWaitCursor();
+
+                if (bounced != nullptr)
+                    flash ("Bounced to " + bounced->getName() + " (the original is muted).");
+                else
+                    session.showError ("Couldn't bounce " + t->getName(), error);
+            }
+            break;
 
         case newPattern:            p.beginUndoStep(); p.addPattern(); flash ("Added " + p.getPatternName (p.getCurrentPattern()) + "."); break;
         case clonePattern:          p.beginUndoStep(); p.clonePattern (p.getCurrentPattern()); flash ("Cloned to " + p.getPatternName (p.getCurrentPattern()) + "."); break;
@@ -1001,9 +1135,11 @@ bool MainComponent::perform (const InvocationInfo& info)
         case togglePlaylist:        togglePane (playlist); break;
         case toggleChannelRack:     togglePane (channels); break;
         case togglePianoRoll:       togglePane (pianoRoll); break;
+        case toggleMixer:           togglePane (mixer); break;
         case detachPlaylist:        toggleDetached (playlist); break;
         case detachChannelRack:     toggleDetached (channels); break;
         case detachPianoRoll:       toggleDetached (pianoRoll); break;
+        case detachMixer:           toggleDetached (mixer); break;
         case togglePianoRollFullScreen: switchPianoRollFullScreen(); break;
         case pianoRollDraw:
         case pianoRollPaint:
@@ -1060,7 +1196,7 @@ bool MainComponent::perform (const InvocationInfo& info)
 
 juce::StringArray MainComponent::getMenuBarNames()
 {
-    return { "File", "Edit", "Transport", "Channel", "Pattern", "View", "Options" };
+    return { "File", "Edit", "Transport", "Channel", "Pattern", "Mixer", "View", "Options" };
 }
 
 juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
@@ -1119,6 +1255,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (&commandManager, toggleMute);
             m.addCommandItem (&commandManager, toggleSolo);
             m.addSeparator();
+            m.addCommandItem (&commandManager, commands::freezeChannel);
+            m.addCommandItem (&commandManager, commands::bounceChannel);
+            m.addSeparator();
             m.addCommandItem (&commandManager, selectPreviousChannel);
             m.addCommandItem (&commandManager, selectNextChannel);
             m.addSeparator();
@@ -1136,14 +1275,24 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (&commandManager, deletePattern);
             break;
         case 5:
+            m.addCommandItem (&commandManager, toggleMixer);
+            m.addSeparator();
+            m.addCommandItem (&commandManager, commands::addInsert);
+            m.addCommandItem (&commandManager, routeToNewInsert);
+            m.addSeparator();
+            m.addCommandItem (&commandManager, deleteInsert);
+            break;
+        case 6:
         {
             m.addCommandItem (&commandManager, togglePlaylist);
             m.addCommandItem (&commandManager, toggleChannelRack);
             m.addCommandItem (&commandManager, togglePianoRoll);
+            m.addCommandItem (&commandManager, toggleMixer);
             m.addSeparator();
             m.addCommandItem (&commandManager, detachPlaylist);
             m.addCommandItem (&commandManager, detachChannelRack);
             m.addCommandItem (&commandManager, detachPianoRoll);
+            m.addCommandItem (&commandManager, detachMixer);
             m.addCommandItem (&commandManager, togglePianoRollFullScreen);
             m.addSeparator();
             {
@@ -1175,7 +1324,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addSubMenu ("Accent Colour", accents);
             break;
         }
-        case 6:
+        case 7:
             m.addCommandItem (&commandManager, commands::showAudioSettings);
             m.addCommandItem (&commandManager, commands::showPluginManager);
             m.addCommandItem (&commandManager, scanForPlugins);

@@ -151,12 +151,13 @@ Workspace::~Workspace()
 }
 
 void Workspace::addPane (juce::Component& c, const juce::String& key, const juce::String& title,
-                         bool shownByDefault, double defaultWeight)
+                         bool shownByDefault, double defaultWeight, int minHeight)
 {
     auto& p = panes.emplace_back();
     p.component = &c;
     p.key = key;
     p.title = title;
+    p.minHeight = minHeight;
     p.shown = settings.getBoolValue ("tune.pane." + key + ".shown", shownByDefault);
     p.weight = juce::jlimit (0.05, 20.0, settings.getDoubleValue ("tune.pane." + key + ".weight", defaultWeight));
     p.detached = settings.getBoolValue ("tune.pane." + key + ".detached", false);
@@ -328,10 +329,42 @@ void Workspace::layout()
     for (auto* p : shown)
         totalWeight += p->weight;
 
+    // Heights by weight; then a pane with a minimum (the mixer, for its faders) takes what it
+    // lacks from the others, as long as there's room for every minimum.
+    std::vector<double> heights;
+    double minimums = 0.0, deficit = 0.0, othersTotal = 0.0;
+
+    for (auto* p : shown)
+    {
+        heights.push_back (available * p->weight / totalWeight);
+        minimums += p->minHeight;
+    }
+
+    if (minimums < available)
+    {
+        for (size_t i = 0; i < shown.size(); ++i)
+        {
+            if (heights[i] < shown[i]->minHeight)
+            {
+                deficit += shown[i]->minHeight - heights[i];
+                heights[i] = shown[i]->minHeight;
+            }
+            else if (shown[i]->minHeight == 0)
+            {
+                othersTotal += heights[i];
+            }
+        }
+
+        if (deficit > 0.0 && othersTotal > deficit)
+            for (size_t i = 0; i < shown.size(); ++i)
+                if (shown[i]->minHeight == 0)
+                    heights[i] *= (othersTotal - deficit) / othersTotal;
+    }
+
     for (size_t i = 0; i < shown.size(); ++i)
     {
         const bool last = i + 1 == shown.size();
-        const auto h = last ? r.getHeight() : juce::roundToInt (available * shown[i]->weight / totalWeight);
+        const auto h = last ? r.getHeight() : juce::roundToInt (heights[i]);
         shown[i]->component->setBounds (r.removeFromTop (h));
 
         if (! last)

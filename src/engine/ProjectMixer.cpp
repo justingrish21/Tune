@@ -274,4 +274,213 @@ void Project::setMasterPan (float pan)
     }
 }
 
+//==============================================================================
+bool Project::isMixerTrackSelected() const
+{
+    if (! mixerSelected)
+        return false;
+
+    // An insert that has gone (deleted, undone) is no longer a selection.
+    return ! selectedMixerTrackID.isValid() || getSelectedMixerTrack() != nullptr;
+}
+
+te::AudioTrack* Project::getSelectedMixerTrack() const
+{
+    if (! mixerSelected || ! selectedMixerTrackID.isValid())
+        return nullptr;
+
+    for (auto* t : getInserts())
+        if (t->itemID == selectedMixerTrackID)
+            return t;
+
+    return nullptr;
+}
+
+void Project::setSelectedMixerTrack (te::AudioTrack* insert)
+{
+    if (insert != nullptr && ! isInsert (*insert))
+        return;
+
+    const auto newID = insert != nullptr ? insert->itemID : te::EditItemID();
+
+    if (! mixerSelected || newID != selectedMixerTrackID)
+    {
+        mixerSelected = true;
+        selectedMixerTrackID = newID;
+        selectionDirty = true;
+        triggerAsyncUpdate();
+    }
+}
+
+te::PluginList& Project::getMixerPluginList (te::AudioTrack* insert) const
+{
+    return insert != nullptr ? insert->pluginList : edit->getMasterPluginList();
+}
+
+te::PluginList* Project::getSelectedEffectList() const
+{
+    if (isMixerTrackSelected())
+        return &getMixerPluginList (getSelectedMixerTrack());
+
+    if (auto* channel = getSelectedChannel())
+        return &channel->pluginList;
+
+    return nullptr;
+}
+
+juce::String Project::getSelectedEffectListName() const
+{
+    if (isMixerTrackSelected())
+        return getSelectedMixerTrack() != nullptr ? getSelectedMixerTrack()->getName() : juce::String ("Master");
+
+    auto* channel = getSelectedChannel();
+    return channel != nullptr ? channel->getName() : juce::String();
+}
+
+//==============================================================================
+namespace
+{
+    /** Tracktion freezes and renders only tracks that play straight out: this points a channel
+        at the master for a moment, outside the undo history, and back again. */
+    struct ScopedOutputToMaster
+    {
+        explicit ScopedOutputToMaster (te::AudioTrack& t)
+            : device (t.state.getChildWithName (te::IDs::OUTPUTDEVICES).getChildWithName (te::IDs::DEVICE))
+        {
+            if (t.getOutput().getDestinationTrack() != nullptr && device.isValid())
+            {
+                saved = device.getProperty (te::IDs::name);
+                device.setProperty (te::IDs::name, te::DeviceManager::getDefaultAudioOutDeviceName (false), nullptr);
+            }
+        }
+
+        ~ScopedOutputToMaster()
+        {
+            if (! saved.isVoid())
+                device.setProperty (te::IDs::name, saved, nullptr);
+        }
+
+        juce::ValueTree device;
+        juce::var saved;
+    };
+}
+
+bool Project::isChannelFrozen (te::AudioTrack& channel) const
+{
+    return channel.isFrozen (te::Track::individualFreeze);
+}
+
+bool Project::freezeChannel (te::AudioTrack& channel, juce::String& error)
+{
+    if (isChannelFrozen (channel))
+        return true;
+
+    if (getInstrument (channel) == nullptr && getEffects (channel).isEmpty())
+    {
+        error = channel.getName() + " has nothing to freeze.";
+        return false;
+    }
+
+    juce::Result result = juce::Result::ok();
+    {
+        const ScopedOutputToMaster toMaster (channel);
+        result = channel.setFrozen (true, te::Track::individualFreeze);   // renders now
+    }
+
+    if (result.failed() || ! isChannelFrozen (channel))
+    {
+        error = result.failed() ? result.getErrorMessage() : channel.getName() + " has nothing to freeze.";
+        return false;
+    }
+
+    structureDirty = true;
+    triggerAsyncUpdate();
+    return true;
+}
+
+void Project::unfreezeChannel (te::AudioTrack& channel)
+{
+    if (! isChannelFrozen (channel))
+        return;
+
+    (void) channel.setFrozen (false, te::Track::individualFreeze);   // unfreezing can't fail
+    structureDirty = true;
+    triggerAsyncUpdate();
+}
+
+te::AudioTrack* Project::bounceChannel (te::AudioTrack& channel, const juce::File& folder, juce::String& error)
+{
+    const auto pattern = getCurrentPattern();
+    auto* clip = getPatternClip (channel, pattern);
+
+    if (clip == nullptr || clip->getSequence().getNumNotes() == 0)
+    {
+        error = channel.getName() + " has no notes in " + getPatternName (pattern) + ".";
+        return nullptr;
+    }
+
+    if (! folder.createDirectory())
+    {
+        error = "Couldn't make the folder " + folder.getFullPathName() + ".";
+        return nullptr;
+    }
+
+    // Keep the bounce one undo step. The render blocks the message thread, so Tracktion's
+    // 350 ms undo timer is overdue when it returns and would close the transaction before
+    // Tracktion re-sorts the new track's clips (asynchronously, through the undo manager).
+    // An undo would then take back only the re-sort. The inhibitor is safe to outlive the Edit.
+    auto holdTransaction = std::make_shared<te::Edit::UndoTransactionInhibitor> (*edit);
+    juce::Timer::callAfterDelay (500, [holdTransaction] {});
+
+    auto wavFile = folder.getNonexistentChildFile (juce::File::createLegalFileName (channel.getName() + " (" + getPatternName (pattern) + ")"),
+                                                ".wav", false);
+
+    // The pattern once through, as it sounds now (effects, fader and pan; not the insert).
+    te::Renderer::Parameters params (*edit);
+    params.destFile = wavFile;
+    params.audioFormat = edit->engine.getAudioFileFormatManager().getWavFormat();
+    params.bitDepth = 24;
+    params.sampleRateForAudio = juce::jmax (44100.0, edit->engine.getDeviceManager().getSampleRate());
+    params.blockSizeForAudio = 512;
+    params.time = getPatternTimeRange (pattern);
+    params.usePlugins = true;
+    params.useMasterPlugins = false;
+    params.tracksToDo.setBit (channel.getIndexInEditTrackList());
+    params.allowedClips.add (clip);
+
+    {
+        const ScopedOutputToMaster toMaster (channel);
+        const te::Edit::ScopedRenderStatus srs (*edit, true);
+        te::TransportControl::stopAllTransports (edit->engine, false, true);
+
+        if (auto task = te::render_utils::createRenderTask (params, {}, nullptr, nullptr))
+            while (task->runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain)
+            {}
+    }
+
+    if (! wavFile.existsAsFile())
+    {
+        error = "Couldn't render " + channel.getName() + ".";
+        return nullptr;
+    }
+
+    auto* bounced = addSamplerChannel (wavFile, error);
+
+    if (bounced == nullptr)
+        return nullptr;
+
+    // One note, the pattern's length, at the sampler's root key: plays the audio as rendered.
+    const auto length = getPatternLengthBeats();
+    editPatternNotes (*bounced, [length] (te::MidiList& notes, juce::UndoManager& um)
+    {
+        notes.addNote (60, te::BeatPosition(), te::BeatDuration::fromBeats (length), 127, 0, &um);
+    });
+
+    setChannelInsert (*bounced, getChannelInsert (channel));
+    // Through the undo manager (Track::setMute isn't), so undoing the bounce unmutes the original.
+    channel.state.setProperty (te::IDs::mute, true, &edit->getUndoManager());
+    setSelectedChannel (bounced);
+    return bounced;
+}
+
 } // namespace tune

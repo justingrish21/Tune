@@ -1,4 +1,5 @@
 #include "PluginManager.h"
+#include "engine/BuiltInEffects.h"
 #include "ui/design/Theme.h"
 #include "ui/design/Fonts.h"
 #include "ui/design/Icons.h"
@@ -271,13 +272,17 @@ void PluginManager::updateScanState()
     }
     else
     {
-        const auto count = catalog.getPlugins().size();
+        int count = 0;   // installed ones: the built-in effects are always there
+        for (auto& d : catalog.getPlugins())
+            if (! builtin::isBuiltIn (d))
+                ++count;
+
         scanStatus.setText (count == 0 ? juce::String ("No plugins found yet. Scan to find your VST3"
                                                        #if JUCE_MAC
                                                         " and Audio Unit"
                                                        #endif
                                                         " plugins.")
-                                       : juce::String (count) + " plugins. Turn off any you don't want in the browser.",
+                                       : juce::String (count) + (count == 1 ? " plugin" : " plugins") + " installed. Turn off any you don't want in the browser.",
                             juce::dontSendNotification);
         stopTimer();
     }

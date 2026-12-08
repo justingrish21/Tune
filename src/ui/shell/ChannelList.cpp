@@ -5,6 +5,8 @@
 #include "ui/design/Icons.h"
 #include "ui/panels/PluginWindow.h"
 #include "SampleBrowser.h"
+#include "Mixer.h"
+#include "app/CommandIDs.h"
 
 namespace tune::ui
 {
@@ -270,6 +272,47 @@ private:
 };
 
 //==============================================================================
+/** The mixer track a channel plays into ("M" or the insert's number), as on FL's channel
+    rack. Click to pick another. */
+class RouteBox  : public juce::Component,
+                  public juce::SettableTooltipClient
+{
+public:
+    std::function<void()> onClick;
+
+    void setText (const juce::String& t, juce::Colour c)
+    {
+        if (t != text || c != colour)
+        {
+            text = t;
+            colour = c;
+            repaint();
+        }
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& c = colours();
+        auto r = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (isMouseOver() ? c.controlHover : c.sunken);
+        g.fillRoundedRectangle (r, metrics::radiusSmall);
+        g.setColour (colour.withAlpha (0.9f));
+        g.fillRoundedRectangle (r.removeFromBottom (2.0f).reduced (4.0f, 0.0f), 1.0f);
+        g.setColour (c.textSecondary);
+        g.setFont (fonts::semibold (fonts::caption));
+        g.drawText (text, getLocalBounds(), juce::Justification::centred, false);
+    }
+
+    void mouseEnter (const juce::MouseEvent&) override  { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override   { repaint(); }
+    void mouseDown (const juce::MouseEvent&) override   { if (onClick) onClick(); }
+
+private:
+    juce::String text;
+    juce::Colour colour;
+};
+
+//==============================================================================
 class ChannelList::Row  : public juce::Component
 {
 public:
@@ -337,6 +380,13 @@ public:
         windowButton.onClick = [this] { openInstrument(); };
         addAndMakeVisible (windowButton);
 
+        route.onClick = [this]
+        {
+            project().setSelectedChannel (track.get());
+            showChannelOutputMenu (owner.session, owner.actions, *track, route);
+        };
+        addAndMakeVisible (route);
+
         addAndMakeVisible (steps);
 
         refresh();
@@ -378,7 +428,16 @@ public:
                 newDetail << juce::String::fromUTF8 ("  \xc2\xb7  ") << effects << (effects == 1 ? " effect" : " effects");
         }
 
+        if (project().isChannelFrozen (*track))
+            newDetail = "Frozen" + juce::String::fromUTF8 ("  \xc2\xb7  ") + newDetail;
+
         windowButton.setEnabled (instrument != nullptr && ! missing);
+
+        auto* insert = project().getChannelInsert (*track);
+        route.setText (mixerTrackNumber (project(), insert), insert != nullptr ? insert->getColour() : colours().textTertiary);
+        const auto routeTip = "Plays into " + (insert != nullptr ? insert->getName() : juce::String ("the master")) + " (click to change)";
+        if (routeTip != route.getTooltip())
+            route.setTooltip (routeTip);
 
         if (newDetail != detail || missing != instrumentMissing || colour != track->getColour())
         {
@@ -447,6 +506,8 @@ public:
         pan.setBounds (r.removeFromLeft (30).withSizeKeepingCentre (30, 30));
         r.removeFromLeft (metrics::xs);
         volume.setBounds (r.removeFromLeft (30).withSizeKeepingCentre (30, 30));
+        r.removeFromLeft (metrics::s);
+        route.setBounds (r.removeFromLeft (24).withSizeKeepingCentre (24, 20));
         r.removeFromLeft (metrics::m);
 
         auto nameArea = r.removeFromLeft (nameWidth);
@@ -487,6 +548,7 @@ private:
     te::AudioTrack::Ptr track;
     IconButton muteButton { "volume-2", "Mute (Alt+M)" };
     IconButton soloButton { "headphones", "Solo (Alt+S)" };
+    RouteBox route;
     IconButton windowButton { "app-window", "Show the instrument's window (Return)" };
     juce::Label nameLabel;
     LevelMeter meter { true };
@@ -534,6 +596,14 @@ private:
             project().beginUndoStep();
             project().cloneChannel (*track); // may rebuild the rows: nothing after this touches the row
         });
+        m.addSeparator();
+        {
+            // These act on the selected channel: this one (selected on the click that opened the menu).
+            auto& acts = owner.actions;
+            m.addItem (project().isChannelFrozen (*track) ? "Unfreeze" : "Freeze", [&acts] { acts.runCommand (commands::freezeChannel); });
+            m.addItem ("Bounce Pattern to Sampler", [&acts] { acts.runCommand (commands::bounceChannel); });
+            m.addItem ("Route to New Insert", [&acts] { acts.runCommand (commands::routeToNewInsert); });
+        }
         m.addSeparator();
         m.addItem ("Mute", true, track->isMuted (false), [this] { track->setMute (! track->isMuted (false)); refresh(); });
         m.addItem ("Solo", true, track->isSolo (false), [this] { track->setSolo (! track->isSolo (false)); refresh(); });

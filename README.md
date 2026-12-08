@@ -3,10 +3,10 @@
 A free, cross-platform digital audio workstation for Windows and macOS, with an
 FL Studio-style workflow and a clean, Apple-like design.
 
-> Early development. Phases 1 to 4 are done: the app shell, VST3/AU plugin hosting with
+> Early development. Phases 1 to 5 are done: the app shell, VST3/AU plugin hosting with
 > an effect chain per channel, FL Studio-style patterns with a channel rack step sequencer
-> and a piano roll, and a playlist to arrange patterns into a song and export it as WAV.
-> The mixer and recording come next.
+> and a piano roll, a playlist to arrange patterns into a song and export it as WAV, and a
+> mixer with built-in effects. Audio recording comes next.
 
 ## What works now
 
@@ -32,7 +32,14 @@ FL Studio-style workflow and a clean, Apple-like design.
 - Playlist: place patterns on lanes, move, lengthen (a clip repeats its pattern), delete,
   select, cut/copy/paste, duplicate, quantize, snap, zoom; click the ruler to play the song
   from there. Clips show their pattern's notes and follow every edit.
-- Detach the playlist, channel rack or piano roll into windows of their own (Shift+F5/F6/F7).
+- Mixer (F9): a master and up to 32 inserts, each with a fader, pan, mute, solo, stereo meter,
+  ten effect slots and post-fader sends; route channels to inserts from the rack.
+- Built-in effects with Tune's own windows: Channel EQ (drag the bands on the curve),
+  Compressor (with sidechain from another channel), Limiter, Reverb, Delay (ping-pong) and
+  Filter (low- or high-pass).
+- Freeze a channel to free its plugins' CPU, or bounce its pattern to a sample on a new
+  sampler channel.
+- Detach the playlist, channel rack, piano roll or mixer into windows of their own (Shift+F5/F6/F7/F9).
 - Export WAV (Ctrl+R): the song or the current pattern, 44.1 to 96 kHz, 16/24/32-bit.
 - Play the selected channel from the computer keyboard (FL's layout) or any MIDI input.
 - Projects: new, open, save, undo/redo, autosave and crash recovery.

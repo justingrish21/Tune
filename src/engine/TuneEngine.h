@@ -9,6 +9,17 @@ class SamplePreview;
 class SampleLibrary;
 
 /**
+    Tracktion's UI hooks for an engine without windows: long tasks (freezing a track) run to
+    the end on the calling thread instead of needing a progress window. The app's
+    TuneUIBehaviour builds on it.
+*/
+class BasicUIBehaviour  : public te::UIBehaviour
+{
+public:
+    void runTaskWithProgressBar (te::ThreadPoolJobWithProgress&) override;
+};
+
+/**
     Owns the Tracktion Engine instance and Tune's engine-wide services.
 
     Message-thread object. Nothing here runs on the audio thread: Tracktion owns the
@@ -28,7 +39,7 @@ public:
         /// Scan plugins in a child process (the app). Tests scan nothing so turn it off.
         bool scanPluginsOutOfProcess = true;
 
-        /// Supplies plugin editor windows. Null gives Tracktion's default (no windows).
+        /// Supplies plugin editor windows. Null gives a BasicUIBehaviour (no windows).
         std::unique_ptr<te::UIBehaviour> uiBehaviour;
     };
 

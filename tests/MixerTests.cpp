@@ -219,3 +219,118 @@ TEST_CASE ("Inserts, routing and sends are saved with the project", "[mixer][fil
     CHECK (p->getSendLevelDb (*inserts[0], *inserts[1]) == Catch::Approx (-6.0f).margin (0.05));
     CHECK (p->getChannelVolumeDb (*inserts[1]) == Catch::Approx (-3.0f).margin (0.05));
 }
+
+TEST_CASE ("The inspector edits the selected mixer track's effects, or else the selected channel's", "[mixer]")
+{
+    test::TempFolder temp;
+    auto p = Project::createNew (test::engine());
+    auto& channel = sineChannel (*p, temp.folder);
+    auto& insert = newInsert (*p);
+    p->setSelectedChannel (&channel);
+
+    CHECK_FALSE (p->isMixerTrackSelected());
+    CHECK (p->getSelectedEffectList() == &channel.pluginList);
+    CHECK (p->getSelectedEffectListName() == channel.getName());
+
+    p->setSelectedMixerTrack (&insert);
+    CHECK (p->isMixerTrackSelected());
+    CHECK (p->getSelectedMixerTrack() == &insert);
+    CHECK (p->getSelectedEffectList() == &insert.pluginList);
+    CHECK (p->getSelectedChannel() == &channel);   // live MIDI still plays the channel
+
+    p->setSelectedMixerTrack (nullptr);
+    CHECK (p->isMixerTrackSelected());
+    CHECK (p->getSelectedEffectList() == &p->getEdit().getMasterPluginList());
+    CHECK (p->getSelectedEffectListName() == "Master");
+
+    // Picking the same channel again goes back to it.
+    p->setSelectedChannel (&channel);
+    CHECK_FALSE (p->isMixerTrackSelected());
+
+    // A deleted insert is no longer selected.
+    p->setSelectedMixerTrack (&insert);
+    p->removeInsert (insert);
+    test::pumpMessages (100);
+    CHECK_FALSE (p->isMixerTrackSelected());
+    CHECK (p->getSelectedEffectList() == &channel.pluginList);
+}
+
+TEST_CASE ("Freezing renders a channel to audio, even one playing into an insert", "[mixer][freeze]")
+{
+    test::TempFolder temp;
+    auto p = Project::createNew (test::engine());
+    auto& channel = sineChannel (*p, temp.folder);
+    auto& insert = newInsert (*p);
+    p->setChannelInsert (channel, &insert);
+    test::pumpMessages (100);
+
+    juce::String error;
+    REQUIRE (p->freezeChannel (channel, error));
+    INFO (error);
+    CHECK (p->isChannelFrozen (channel));
+    CHECK (p->getChannelInsert (channel) == &insert);      // routing is back
+    CHECK (p->getEffects (channel).isEmpty());             // the freeze point isn't an effect
+
+    // The frozen audio has the channel's sound in it.
+    auto freezeFile = te::TemporaryFileManager::getFreezeFileForTrack (channel);
+    REQUIRE (freezeFile.existsAsFile());
+    // Freeze files are in Tracktion's own float format.
+    auto* format = test::engine().get().getAudioFileFormatManager().getFrozenFileFormat();
+    std::unique_ptr<juce::AudioFormatReader> reader (format->createReaderFor (freezeFile.createInputStream().release(), true));
+    REQUIRE (reader != nullptr);
+    juce::AudioBuffer<float> audio ((int) reader->numChannels, (int) reader->lengthInSamples);
+    reader->read (&audio, 0, audio.getNumSamples(), 0, true, true);
+    CHECK (test::peak (audio, 0, audio.getNumSamples()) > 0.1f);
+
+    p->unfreezeChannel (channel);
+    CHECK_FALSE (p->isChannelFrozen (channel));
+}
+
+TEST_CASE ("Bouncing a channel's pattern makes a sampler channel that sounds the same", "[mixer][freeze][render][undo]")
+{
+    test::TempFolder temp;
+    auto p = Project::createNew (test::engine());
+    juce::String error;
+
+    // A one-bar pattern with one step on.
+    auto wav = test::writeWav (temp.folder.getChildFile ("Sine.wav"), 0.4, [] (int i)
+    {
+        return 0.25f * (float) std::sin (juce::MathConstants<double>::twoPi * 441.0 * i / test::wavRate);
+    });
+    auto* channel = p->addSamplerChannel (wav, error);
+    REQUIRE (channel != nullptr);
+    p->setLoopBars (1);
+    p->setStep (*channel, 0, true);
+    auto& insert = newInsert (*p);
+    p->setChannelInsert (*channel, &insert);
+    test::pumpMessages (100);
+
+    const auto reference = test::render (*p);
+    const auto original = test::peak (reference, 0, (int) (0.3 * 44100));
+    REQUIRE (original > 0.05f);
+
+    CHECK (p->bounceChannel (insert, temp.folder, error) == nullptr);   // no notes there
+    CHECK (error.isNotEmpty());
+
+    p->beginUndoStep();
+    auto* bounced = p->bounceChannel (*channel, temp.folder.getChildFile ("Bounces"), error);
+    INFO (error);
+    REQUIRE (bounced != nullptr);
+    test::pumpMessages (100);
+
+    CHECK (p->getChannels().size() == 2);
+    CHECK (channel->isMuted (false));
+    CHECK (p->getChannelInsert (*bounced) == &insert);
+    CHECK (p->getSelectedChannel() == bounced);
+    CHECK (temp.folder.getChildFile ("Bounces").getNumberOfChildFiles (juce::File::findFiles, "*.wav") == 1);
+
+    // With the original muted, the bounce alone plays the same sound.
+    auto b = test::render (*p);
+    CHECK (test::peak (b, 0, (int) (0.3 * 44100)) == Catch::Approx (original).margin (0.01));
+
+    p->undo();
+    test::pumpMessages (100);
+    CHECK (p->getChannels().size() == 1);
+    CHECK_FALSE (channel->isMuted (false));   // the original plays again
+}
+

@@ -37,6 +37,13 @@ enum : int
     toggleMute,
     toggleSolo,
 
+    // Mixer
+    addInsert,
+    deleteInsert,
+    routeToNewInsert,
+    freezeChannel,
+    bounceChannel,
+
     // Patterns
     newPattern,
     clonePattern,
@@ -58,9 +65,11 @@ enum : int
     togglePlaylist,
     toggleChannelRack,
     togglePianoRoll,
+    toggleMixer,
     detachPlaylist,
     detachChannelRack,
     detachPianoRoll,
+    detachMixer,
     togglePianoRollFullScreen,
     pianoRollDraw,
     pianoRollPaint,

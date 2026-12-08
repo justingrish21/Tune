@@ -66,6 +66,8 @@ public:
     bool canRedo() const;
     void undo();
     void redo();
+    /// Undo and redo call this: parameters take their values from the saved state again.
+    void refreshParametersFromState();
 
     //==============================================================================
     /// False in song mode with an empty playlist: there is nothing to play.
@@ -170,6 +172,19 @@ public:
     float getSendLevelDb (te::AudioTrack& from, te::AudioTrack& to) const;
     void setSendLevelDb (te::AudioTrack& from, te::AudioTrack& to, float db);
 
+    /// Freezing renders a channel (instrument and effects) to audio that plays instead, freeing
+    /// the CPU its plugins used. Its fader, pan, routing and sends stay live; note and effect
+    /// changes aren't heard until it's unfrozen. Not undoable (Tracktion's freeze).
+    bool isChannelFrozen (te::AudioTrack&) const;
+    bool freezeChannel (te::AudioTrack&, juce::String& error);
+    void unfreezeChannel (te::AudioTrack&);
+
+    /// Renders the channel's notes in the current pattern, as they sound now (effects, fader,
+    /// pan; not its insert), to a WAV in folder and adds a sampler channel playing it, routed
+    /// like the original, which is muted. Undoable (the file stays). Null with an error if the
+    /// channel has no notes there or the render fails.
+    te::AudioTrack* bounceChannel (te::AudioTrack&, const juce::File& folder, juce::String& error);
+
     float getMasterVolumeDb() const;
     void setMasterVolumeDb (float);
     float getMasterPan() const;
@@ -178,6 +193,19 @@ public:
     /// The channel that live MIDI (computer keyboard, controllers) plays. Not undoable.
     te::AudioTrack* getSelectedChannel() const;
     void setSelectedChannel (te::AudioTrack*);
+
+    /// What the inspector shows: the selected channel, or a mixer track picked in the mixer
+    /// (an insert or the master). Selecting a channel ends the mixer selection. Not undoable.
+    bool isMixerTrackSelected() const;
+    /// The selected insert, or null for the master (or when no mixer track is selected).
+    te::AudioTrack* getSelectedMixerTrack() const;
+    void setSelectedMixerTrack (te::AudioTrack* insertOrNullForMaster);
+    /// The effect chain the inspector edits: the selected mixer track's, else the selected
+    /// channel's. Null when there is neither.
+    te::PluginList* getSelectedEffectList() const;
+    juce::String getSelectedEffectListName() const;
+    /// A mixer track's plugin list (the master's for null).
+    te::PluginList& getMixerPluginList (te::AudioTrack* insertOrNullForMaster) const;
 
     //==============================================================================
     /** Patterns, as in FL Studio. A pattern holds notes for any of the channels; the
@@ -332,7 +360,7 @@ public:
         virtual void projectStructureChanged() {}
         /// Tempo, time signature, loop, metronome or the current pattern's length changed.
         virtual void projectTransportSettingsChanged() {}
-        /// The selected channel changed.
+        /// The selected channel or mixer track changed.
         virtual void projectSelectionChanged() {}
         /// Notes in a pattern were added, removed or changed, or another pattern became current.
         virtual void projectNotesChanged() {}
@@ -364,6 +392,8 @@ private:
     };
     SongEndWatcher songEndWatcher { *this };
     te::EditItemID selectedChannelID;
+    te::EditItemID selectedMixerTrackID;   // the master: invalid ID with mixerSelected
+    bool mixerSelected = false;
     te::Plugin::Ptr masterMeterPlugin;
     juce::uint64 changeCounter = 0, savedChangeCounter = 0;
     bool ignoreTreeChanges = false;
