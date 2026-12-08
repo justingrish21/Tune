@@ -90,10 +90,10 @@ Project::Project (TuneEngine& e, std::unique_ptr<te::Edit> ed, juce::File f)
     initialiseTuneState();
     ensureMasterMeter();
 
-    // Patterns always loop; song-mode looping is Tune's own setting (isLoopEnabled()).
-    edit->getTransport().looping = true;
+    // Patterns always loop; the song loops if isLoopEnabled().
+    edit->getTransport().looping = playMode == PlayMode::pattern || isLoopEnabled();
     syncTimeline();
-    edit->getTransport().setPosition (getPatternTimeRange (getCurrentPattern()).getStart());
+    edit->getTransport().setPosition (getPlayRange().getStart());
 
     if (auto channels = getChannels(); ! channels.isEmpty())
         selectedChannelID = channels.getFirst()->itemID;
@@ -119,7 +119,8 @@ void Project::initialiseTuneState()
 {
     tuneState = edit->state.getOrCreateChildWithName (ids::TUNE, nullptr);
     initialisePatterns();
-    tuneState.setProperty (ids::version, 2, nullptr);
+    initialisePlaylist();
+    tuneState.setProperty (ids::version, 3, nullptr);
 
     if (! tuneState.hasProperty (ids::songLoop))
         tuneState.setProperty (ids::songLoop, true, nullptr);
@@ -192,9 +193,10 @@ std::unique_ptr<juce::XmlElement> Project::createSnapshot()
 
 void Project::storeCurrentPattern()
 {
-    // Which pattern is current is saved, but choosing one isn't an edit.
+    // Which pattern is current, and the play mode, are saved, but choosing them isn't an edit.
     const juce::ScopedValueSetter<bool> svs (ignoreTreeChanges, true);
     patternsState.setProperty (ids::current, getCurrentPattern(), nullptr);
+    playlistState.setProperty (ids::playMode, playMode == PlayMode::song ? "song" : "pattern", nullptr);
 }
 
 void Project::flushPluginState()
@@ -214,21 +216,35 @@ void Project::redo()            { edit->redo(); }
 //==============================================================================
 void Project::play()
 {
-    auto& transport = edit->getTransport();
-    const auto range = getPatternTimeRange (getCurrentPattern());
+    if (! canPlay())
+        return;
 
-    if (! range.containsInclusive (transport.getPosition()))
+    auto& transport = edit->getTransport();
+    const auto range = getPlayRange();
+
+    if (! range.contains (transport.getPosition()))
         transport.setPosition (range.getStart());
 
     transport.play (false);
+
+    if (playMode == PlayMode::song)
+        songEndWatcher.startTimerHz (60);
 }
 
 void Project::stop()
 {
-    // Like FL Studio: stopping returns the playhead to the start (of the pattern).
+    // Like FL Studio: stopping returns the playhead to the start of the pattern, or to
+    // where song playback started.
     auto& transport = edit->getTransport();
     transport.stop (false, false);
-    transport.setPosition (getPatternTimeRange (getCurrentPattern()).getStart());
+    songEndWatcher.stopTimer();
+    returnToStart();
+}
+
+bool Project::canPlay() const
+{
+    // An empty song has nothing to play (and its bar would overlap the first pattern's slot).
+    return playMode == PlayMode::pattern || playlistState.getNumChildren() > 0;
 }
 
 void Project::togglePlay()
@@ -244,13 +260,14 @@ bool Project::isPlaying() const
 
 double Project::getPositionSeconds() const
 {
-    const auto start = getPatternTimeRange (getCurrentPattern()).getStart();
+    const auto start = getPlayRange().getStart();
     return juce::jmax (0.0, (edit->getTransport().getPosition() - start).inSeconds());
 }
 
 void Project::returnToStart()
 {
-    edit->getTransport().setPosition (getPatternTimeRange (getCurrentPattern()).getStart());
+    edit->getTransport().setPosition (playMode == PlayMode::song ? edit->tempoSequence.toTime (te::BeatPosition::fromBeats (songStartBeat))
+                                                                 : getPlayRange().getStart());
 }
 
 double Project::getBpm() const
@@ -290,6 +307,7 @@ bool Project::isLoopEnabled() const
 void Project::setLoopEnabled (bool shouldLoop)
 {
     tuneState.setProperty (ids::songLoop, shouldLoop, nullptr);
+    edit->getTransport().looping = playMode == PlayMode::pattern || shouldLoop;
 }
 
 bool Project::isMetronomeEnabled() const
@@ -305,7 +323,8 @@ void Project::setMetronomeEnabled (bool shouldBeOn)
 std::pair<int, double> Project::getBarAndBeat() const
 {
     auto bb = edit->tempoSequence.toBarsAndBeats (edit->getTransport().getPosition());
-    return { juce::jmax (0, bb.bars - getPatternStartBar (getCurrentPattern())), bb.beats.inBeats() };
+    const auto startBar = playMode == PlayMode::song ? 0 : getPatternStartBar (getCurrentPattern());
+    return { juce::jmax (0, bb.bars - startBar), bb.beats.inBeats() };
 }
 
 //==============================================================================
@@ -589,9 +608,18 @@ void Project::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Ident
 
         patternsDirty = true;
     }
-    else if (tree.hasType (ids::PATTERNS))
+    else if (tree.hasType (ids::PATTERNS) || tree.hasType (ids::PLAYLIST))
     {
         return; // the next free id
+    }
+    else if (tree.hasType (ids::PLACEMENT))
+    {
+        syncTimeline();
+        playlistDirty = transportDirty = true;
+    }
+    else if (tree.hasType (te::IDs::MIDICLIP) && property == ids::tunePlacement)
+    {
+        syncTimeline(); // a redo brings a placement's copy back before its placement id
     }
     else if (tree.hasType (te::IDs::MIDICLIP) && property == ids::tunePattern)
     {
@@ -634,6 +662,11 @@ void Project::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& chi
         syncTimeline();
         patternsDirty = notesDirty = transportDirty = true;
     }
+    else if (parent.hasType (ids::PLAYLIST))
+    {
+        syncTimeline();
+        playlistDirty = transportDirty = true;
+    }
     else if (isNoteData (parent, child))
     {
         // A redo can bring back a pattern clip positioned for an old tempo or layout.
@@ -665,6 +698,11 @@ void Project::valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree& c
     {
         syncTimeline(); // the current pattern may be gone
         patternsDirty = notesDirty = transportDirty = true;
+    }
+    else if (parent.hasType (ids::PLAYLIST))
+    {
+        syncTimeline();
+        playlistDirty = transportDirty = true;
     }
     else
     {
@@ -713,6 +751,9 @@ void Project::handleAsyncUpdate()
 
     if (std::exchange (patternsDirty, false))
         listeners.call ([] (Listener& l) { l.projectPatternsChanged(); });
+
+    if (std::exchange (playlistDirty, false))
+        listeners.call ([] (Listener& l) { l.projectPlaylistChanged(); });
 
     if (std::exchange (transportDirty, false))
         listeners.call ([] (Listener& l) { l.projectTransportSettingsChanged(); });

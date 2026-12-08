@@ -23,4 +23,16 @@ namespace tune::ids
     /// On a channel's MIDI clip: the id of the pattern it holds notes for. (Version 1 wrote
     /// true here for its single pattern, which reads back as id 1.)
     inline const juce::Identifier tunePattern ("tunePattern");
+
+    inline const juce::Identifier PLAYLIST ("PLAYLIST");
+    inline const juce::Identifier PLACEMENT ("PLACEMENT");
+    inline const juce::Identifier playMode ("playMode");     // on PLAYLIST: "song" or "pattern"
+    inline const juce::Identifier pattern ("pattern");
+    inline const juce::Identifier lane ("lane");
+    inline const juce::Identifier start ("start");           // beats
+    inline const juce::Identifier length ("length");         // beats; absent: the pattern's length
+
+    /// On a channel's MIDI clip: the id of the placement it plays the pattern for (a copy of
+    /// the pattern clip, refilled whenever the pattern's notes change).
+    inline const juce::Identifier tunePlacement ("tunePlacement");
 }

@@ -201,6 +201,10 @@ void Project::deletePattern (int id)
 
     auto* um = &edit->getUndoManager();
 
+    for (int i = playlistState.getNumChildren(); --i >= 0;)
+        if (auto placement = playlistState.getChild (i); (int) placement[ids::pattern] == id)
+            removePlacement (placement[ids::id]);
+
     for (auto* track : getChannels())
         if (auto* clip = getPatternClip (*track, id))
         {
@@ -224,8 +228,8 @@ void Project::deletePattern (int id)
 //==============================================================================
 int Project::getPatternStartBar (int id) const
 {
-    // Phase 4 puts the song (the playlist) first; patterns come after it.
-    int bar = 0;
+    // The song (the playlist) comes first; pattern slots follow it.
+    int bar = getPatternAreaStartBar();
 
     for (auto p : patternsState)
     {
@@ -266,7 +270,7 @@ void Project::syncTimeline()
     std::unordered_map<int, te::TimeRange> slots;
     {
         auto& tempo = edit->tempoSequence;
-        int bar = 0;
+        int bar = getPatternAreaStartBar();
 
         for (auto p : patternsState)
         {
@@ -286,7 +290,29 @@ void Project::syncTimeline()
 
         for (auto clip : track)
         {
-            if (! clip.hasType (te::IDs::MIDICLIP) || ! clip.hasProperty (ids::tunePattern))
+            if (! clip.hasType (te::IDs::MIDICLIP))
+                continue;
+
+            if (clip.hasProperty (ids::tunePlacement))
+            {
+                // A placement's copy: at the placement, repeating its pattern.
+                if (auto placement = findPlacement (clip[ids::tunePlacement]); placement.isValid())
+                {
+                    auto& tempo = edit->tempoSequence;
+                    const auto start = te::BeatPosition::fromBeats ((double) placement[ids::start]);
+                    const auto startTime = tempo.toTime (start);
+                    const auto endTime = tempo.toTime (start + te::BeatDuration::fromBeats (getPlacementLength (placement)));
+                    setIfDifferent (clip, te::IDs::start, startTime.inSeconds());
+                    setIfDifferent (clip, te::IDs::length, (endTime - startTime).inSeconds());
+                    setIfDifferent (clip, te::IDs::offset, 0.0);
+                    setIfDifferent (clip, te::IDs::loopStartBeats, 0.0);
+                    setIfDifferent (clip, te::IDs::loopLengthBeats, getBeatsPerBar() * getPatternBars (placement[ids::pattern]));
+                }
+
+                continue;
+            }
+
+            if (! clip.hasProperty (ids::tunePattern))
                 continue;
 
             if (auto slot = slots.find ((int) clip[ids::tunePattern]); slot != slots.end())
@@ -298,9 +324,9 @@ void Project::syncTimeline()
         }
     }
 
-    // The loop is the current pattern; the playhead keeps its place in it.
+    // The loop is the current pattern (or the song); the playhead keeps its place in it.
     auto& transport = edit->getTransport();
-    const auto newRange = slots[currentPatternId];
+    const auto newRange = playMode == PlayMode::song ? getSongTimeRange() : slots[currentPatternId];
     const auto oldRange = transport.getLoopRange();
 
     if (std::abs ((oldRange.getStart() - newRange.getStart()).inSeconds()) > 1.0e-9
@@ -400,6 +426,7 @@ void Project::setStep (te::AudioTrack& track, int step, bool on)
         if (auto* clip = getOrCreatePatternClip (track, getCurrentPattern()))
             clip->getSequence().addNote (defaultStepNote, start, getStepLength(), defaultStepVelocity, 0, um);
 
+        propagatePatternNotes (track, getCurrentPattern());
         return;
     }
 
@@ -411,6 +438,8 @@ void Project::setStep (te::AudioTrack& track, int step, bool on)
         for (auto* n : notes)
             if (startsOnStep (*n, start))
                 sequence.removeNote (*n, um);
+
+        propagatePatternNotes (track, getCurrentPattern());
     }
 }
 
@@ -424,6 +453,7 @@ void Project::editPatternNotes (te::AudioTrack& track, const std::function<void 
 
     auto& sequence = clip->getSequence();
     fn (sequence, edit->getUndoManager());
+    propagatePatternNotes (track, id);
 
     double end = 0.0;
     for (auto* n : sequence.getNotes())
@@ -441,6 +471,27 @@ double Project::getPatternPlayBeat() const
         return -1.0;
 
     auto& tempo = edit->tempoSequence;
+
+    if (playMode == PlayMode::song)
+    {
+        // Where the song is in the current pattern, if a placement of it is playing.
+        const auto songBeat = tempo.toBeats (edit->getTransport().getPosition()).inBeats();
+        const auto patternBeats = getPatternLengthBeats();
+
+        for (auto p : playlistState)
+        {
+            if ((int) p[ids::pattern] != currentPatternId)
+                continue;
+
+            const auto offset = songBeat - (double) p[ids::start];
+
+            if (offset >= 0.0 && offset < getPlacementLength (p))
+                return std::fmod (offset, patternBeats);
+        }
+
+        return -1.0;
+    }
+
     const auto start = tempo.toBeats (getPatternTimeRange (getCurrentPattern()).getStart());
     const auto beat = (tempo.toBeats (edit->getTransport().getPosition()) - start).inBeats();
     return juce::jlimit (0.0, getPatternLengthBeats(), beat);

@@ -1,0 +1,347 @@
+#include "Project.h"
+#include "ProjectIDs.h"
+
+namespace tune
+{
+//==============================================================================
+void Project::initialisePlaylist()
+{
+    playlistState = tuneState.getChildWithName (ids::PLAYLIST);
+
+    if (! playlistState.isValid())
+    {
+        playlistState = juce::ValueTree (ids::PLAYLIST);
+        tuneState.appendChild (playlistState, nullptr);
+    }
+
+    // Placements of patterns that no longer exist would play nothing; drop them.
+    for (int i = playlistState.getNumChildren(); --i >= 0;)
+        if (! findPattern (playlistState.getChild (i)[ids::pattern]).isValid())
+            playlistState.removeChild (i, nullptr);
+
+    int highestId = 0;
+    for (auto p : playlistState)
+        highestId = juce::jmax (highestId, (int) p[ids::id]);
+
+    if ((int) playlistState[ids::nextId] <= highestId)
+        playlistState.setProperty (ids::nextId, highestId + 1, nullptr);
+
+    playMode = playlistState[ids::playMode].toString() == "song" ? PlayMode::song : PlayMode::pattern;
+}
+
+juce::ValueTree Project::findPlacement (int id) const
+{
+    return playlistState.getChildWithProperty (ids::id, id);
+}
+
+double Project::getPlacementLength (const juce::ValueTree& p) const
+{
+    if (p.hasProperty (ids::length))
+        return juce::jmax (getStepLength().inBeats(), (double) p[ids::length]);
+
+    return getBeatsPerBar() * getPatternBars (p[ids::pattern]);
+}
+
+juce::Array<Project::Placement> Project::getPlacements() const
+{
+    juce::Array<Placement> result;
+
+    for (auto p : playlistState)
+        result.add ({ p[ids::id], p[ids::pattern], p[ids::lane], p[ids::start], getPlacementLength (p) });
+
+    return result;
+}
+
+Project::Placement Project::getPlacement (int id) const
+{
+    if (auto p = findPlacement (id); p.isValid())
+        return { id, p[ids::pattern], p[ids::lane], p[ids::start], getPlacementLength (p) };
+
+    return {};
+}
+
+//==============================================================================
+void Project::setPlayMode (PlayMode newMode)
+{
+    if (newMode == playMode)
+        return;
+
+    playMode = newMode;
+    auto& transport = edit->getTransport();
+    transport.looping = playMode == PlayMode::pattern || isLoopEnabled();
+    syncTimeline();
+    transport.setPosition (playMode == PlayMode::song ? edit->tempoSequence.toTime (te::BeatPosition::fromBeats (songStartBeat))
+                                                      : getPlayRange().getStart());
+
+    if (playMode == PlayMode::song && isPlaying())
+        songEndWatcher.startTimerHz (60);
+
+    playlistDirty = transportDirty = notesDirty = true;
+    triggerAsyncUpdate();
+}
+
+int Project::addPlacement (int patternId, int lane, double startBeats)
+{
+    if (! findPattern (patternId).isValid())
+        return 0;
+
+    auto* um = &edit->getUndoManager();
+    const int id = juce::jmax (1, (int) playlistState[ids::nextId]);
+    playlistState.setProperty (ids::nextId, id + 1, um);
+
+    juce::ValueTree p (ids::PLACEMENT);
+    p.setProperty (ids::id, id, nullptr);
+    p.setProperty (ids::pattern, patternId, nullptr);
+    p.setProperty (ids::lane, juce::jlimit (0, maxLanes - 1, lane), nullptr);
+    p.setProperty (ids::start, juce::jmax (0.0, startBeats), nullptr);
+    playlistState.appendChild (p, um);
+
+    for (auto* track : getChannels())
+        if (getPatternClip (*track, patternId) != nullptr)
+            fillPlacement (*track, p);
+
+    return id;
+}
+
+void Project::movePlacement (int id, int lane, double startBeats)
+{
+    auto p = findPlacement (id);
+
+    if (! p.isValid())
+        return;
+
+    auto* um = &edit->getUndoManager();
+    lane = juce::jlimit (0, maxLanes - 1, lane);
+    startBeats = juce::jmax (0.0, startBeats);
+
+    if ((int) p[ids::lane] != lane)
+        p.setProperty (ids::lane, lane, um);
+
+    if (std::abs ((double) p[ids::start] - startBeats) > 1.0e-9)
+        p.setProperty (ids::start, startBeats, um);
+}
+
+void Project::setPlacementLength (int id, double lengthBeats)
+{
+    auto p = findPlacement (id);
+    lengthBeats = juce::jmax (getStepLength().inBeats(), lengthBeats);
+
+    if (p.isValid() && std::abs (getPlacementLength (p) - lengthBeats) > 1.0e-9)
+        p.setProperty (ids::length, lengthBeats, &edit->getUndoManager());
+}
+
+void Project::removePlacement (int id)
+{
+    auto p = findPlacement (id);
+
+    if (! p.isValid())
+        return;
+
+    removePlacementClips (id);
+    playlistState.removeChild (p, &edit->getUndoManager());
+}
+
+//==============================================================================
+te::MidiClip* Project::findPlacementClip (te::AudioTrack& track, int placementId) const
+{
+    for (auto* clip : track.getClips())
+        if (auto* midi = dynamic_cast<te::MidiClip*> (clip))
+            if (midi->state.hasProperty (ids::tunePlacement) && (int) midi->state[ids::tunePlacement] == placementId)
+                return midi;
+
+    return nullptr;
+}
+
+void Project::fillPlacement (te::AudioTrack& track, const juce::ValueTree& placement)
+{
+    const int patternId = placement[ids::pattern];
+    auto* source = getPatternClip (track, patternId);
+
+    if (source == nullptr)
+        return;
+
+    auto* um = &edit->getUndoManager();
+    auto* copy = findPlacementClip (track, placement[ids::id]);
+
+    if (copy == nullptr)
+    {
+        // Placed roughly here; syncTimeline puts it exactly in place and sets its loop.
+        auto& tempo = edit->tempoSequence;
+        const auto start = te::BeatPosition::fromBeats ((double) placement[ids::start]);
+        const auto end = start + te::BeatDuration::fromBeats (getPlacementLength (placement));
+        auto clip = track.insertMIDIClip (getPatternName (patternId), { tempo.toTime (start), tempo.toTime (end) }, nullptr);
+
+        if (clip == nullptr)
+            return;
+
+        clip->state.setProperty (ids::tunePlacement, (int) placement[ids::id], um);
+        copy = clip.get();
+    }
+
+    copy->getSequence().copyFrom (source->getSequence(), um);
+}
+
+void Project::propagatePatternNotes (te::AudioTrack& track, int patternId)
+{
+    auto* source = getPatternClip (track, patternId);
+
+    if (source == nullptr)
+        return;
+
+    auto* um = &edit->getUndoManager();
+    const auto from = source->getSequence().state;
+
+    for (auto placement : playlistState)
+    {
+        if ((int) placement[ids::pattern] != patternId)
+            continue;
+
+        auto* copy = findPlacementClip (track, placement[ids::id]);
+
+        if (copy == nullptr)
+        {
+            fillPlacement (track, placement);
+            continue;
+        }
+
+        // Same events in the same order (a note dragged or resized): copy only the changed
+        // properties, so a drag stays one small undo step. Anything else: copy it all.
+        auto to = copy->getSequence().state;
+        bool sameShape = from.getNumChildren() == to.getNumChildren();
+
+        for (int i = 0; sameShape && i < from.getNumChildren(); ++i)
+            sameShape = from.getChild (i).getType() == to.getChild (i).getType();
+
+        if (! sameShape)
+        {
+            copy->getSequence().copyFrom (source->getSequence(), um);
+            continue;
+        }
+
+        for (int i = 0; i < from.getNumChildren(); ++i)
+        {
+            const auto f = from.getChild (i);
+            auto t = to.getChild (i);
+
+            for (int j = 0; j < f.getNumProperties(); ++j)
+                if (const auto name = f.getPropertyName (j); t[name] != f[name])
+                    t.setProperty (name, f[name], um);
+        }
+    }
+}
+
+void Project::removePlacementClips (int placementId)
+{
+    auto* um = &edit->getUndoManager();
+
+    for (auto* track : getChannels())
+        if (auto* clip = findPlacementClip (*track, placementId))
+        {
+            auto state = clip->state;
+            state.getParent().removeChild (state, um);
+        }
+}
+
+//==============================================================================
+double Project::getSongLengthBeats() const
+{
+    double end = 0.0;
+
+    for (auto p : playlistState)
+        end = juce::jmax (end, (double) p[ids::start] + getPlacementLength (p));
+
+    return end;
+}
+
+static int barsToHold (double beats, double beatsPerBar)
+{
+    return juce::jmax (1, (int) std::ceil (beats / beatsPerBar - 1.0e-6));
+}
+
+te::TimeRange Project::getSongTimeRange() const
+{
+    // The song ends at the end of the bar its last placement ends in, like FL's.
+    const auto bars = barsToHold (getSongLengthBeats(), getBeatsPerBar());
+    return { te::TimePosition(), edit->tempoSequence.toTime (te::tempo::BarsAndBeats { bars, {} }) };
+}
+
+int Project::getPatternAreaStartBar() const
+{
+    // Pattern slots come after the song, with a bar's gap so a song that stops at its end
+    // doesn't sound the first pattern while the transport stops. This must depend only on
+    // undoable state: Tracktion re-sorts moved clips through the undo manager, so moving
+    // clips for anything else (like the play mode) would leave a stray undo step.
+    if (playlistState.getNumChildren() == 0)
+        return 0;
+
+    return barsToHold (getSongLengthBeats(), getBeatsPerBar()) + 1;
+}
+
+te::TimeRange Project::getPlayRange() const
+{
+    return playMode == PlayMode::song ? getSongTimeRange() : getPatternTimeRange (getCurrentPattern());
+}
+
+double Project::getSongPlayBeat() const
+{
+    if (playMode != PlayMode::song)
+        return -1.0;
+
+    return juce::jmax (0.0, edit->tempoSequence.toBeats (edit->getTransport().getPosition()).inBeats());
+}
+
+void Project::setSongPosition (double beats)
+{
+    auto& tempo = edit->tempoSequence;
+    const auto songEnd = tempo.toBeats (getSongTimeRange().getEnd()).inBeats();
+    songStartBeat = juce::jlimit (0.0, songEnd, beats);
+
+    if (playMode != PlayMode::song)
+        setPlayMode (PlayMode::song); // moves the play position to songStartBeat
+    else
+        edit->getTransport().setPosition (tempo.toTime (te::BeatPosition::fromBeats (songStartBeat)));
+
+    transportDirty = true;
+    triggerAsyncUpdate();
+}
+
+void Project::SongEndWatcher::timerCallback()
+{
+    auto& p = project;
+    auto& transport = p.edit->getTransport();
+
+    if (! transport.isPlaying() || p.playMode != PlayMode::song)
+    {
+        stopTimer();
+        return;
+    }
+
+    if (! transport.looping && transport.getPosition() >= p.getSongTimeRange().getEnd())
+        p.stop();
+}
+
+//==============================================================================
+juce::Array<te::Clip*> Project::getSongClips() const
+{
+    juce::Array<te::Clip*> result;
+
+    for (auto* track : getChannels())
+        for (auto* clip : track->getClips())
+            if (clip->state.hasProperty (ids::tunePlacement) && findPlacement (clip->state[ids::tunePlacement]).isValid())
+                result.add (clip);
+
+    return result;
+}
+
+juce::Array<te::Clip*> Project::getPatternClips (int patternId) const
+{
+    juce::Array<te::Clip*> result;
+
+    for (auto* track : getChannels())
+        if (auto* clip = getPatternClip (*track, patternId))
+            result.add (clip);
+
+    return result;
+}
+
+} // namespace tune

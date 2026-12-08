@@ -68,6 +68,8 @@ public:
     void redo();
 
     //==============================================================================
+    /// False in song mode with an empty playlist: there is nothing to play.
+    bool canPlay() const;
     void play();
     void stop();
     void togglePlay();
@@ -201,6 +203,55 @@ public:
     /// A pattern's stretch of the timeline (the loop while it's current).
     te::TimeRange getPatternTimeRange (int id) const;
 
+    //==============================================================================
+    /** The playlist (FL Studio's): patterns placed on lanes along the song timeline.
+
+        Placements are listed in the PLAYLIST tree (id, pattern, lane, start and length in
+        beats); a placement longer than its pattern repeats it. For playback each placement
+        gets a copy of its pattern's clip on every channel that has notes in that pattern,
+        marked with the placement's id. The copies are made, refilled and removed by the
+        same undoable actions that change placements or notes; their positions are derived
+        (syncTimeline). The song runs from 0 to the end of the last placement, and the
+        pattern slots come after it.
+
+        In pattern mode, play loops the current pattern; in song mode it plays the playlist,
+        looping if isLoopEnabled(), otherwise stopping at the end. The mode is saved with
+        the project but switching it isn't an edit.
+    */
+    enum class PlayMode { pattern, song };
+    PlayMode getPlayMode() const noexcept       { return playMode; }
+    void setPlayMode (PlayMode);
+
+    struct Placement
+    {
+        int id = 0, pattern = 0, lane = 0;
+        double start = 0.0, length = 0.0;   // beats
+    };
+
+    static constexpr int maxLanes = 100;
+
+    juce::Array<Placement> getPlacements() const;
+    Placement getPlacement (int id) const;
+    /// Places a pattern, as long as the pattern. Returns the new placement's id.
+    int addPlacement (int pattern, int lane, double startBeats);
+    void movePlacement (int id, int lane, double startBeats);
+    void setPlacementLength (int id, double lengthBeats);
+    void removePlacement (int id);
+
+    /// The end of the last placement (0 for an empty playlist).
+    double getSongLengthBeats() const;
+    /// The song's stretch of the timeline (at least a bar).
+    te::TimeRange getSongTimeRange() const;
+    /// Beats from the start of the song at the play position in song mode, otherwise -1.
+    double getSongPlayBeat() const;
+    /// Switches to song mode and moves the play position to beats from the start of the song
+    /// (where play starts from, and stop returns to, from then on).
+    void setSongPosition (double beats);
+
+    /// The clips that make up the song, or one pattern, for rendering.
+    juce::Array<te::Clip*> getSongClips() const;
+    juce::Array<te::Clip*> getPatternClips (int patternId) const;
+
     /// Peak level meter on the master output.
     te::LevelMeasurer* getMasterMeter() const;
 
@@ -218,6 +269,8 @@ public:
         virtual void projectNotesChanged() {}
         /// Patterns were added, removed, renamed, recoloured or resized, or another became current.
         virtual void projectPatternsChanged() {}
+        /// Placements were added, moved, resized or removed, or the play mode changed.
+        virtual void projectPlaylistChanged() {}
     };
 
     void addListener (Listener* l)      { listeners.add (l); }
@@ -229,24 +282,44 @@ private:
     TuneEngine& tuneEngine;
     std::unique_ptr<te::Edit> edit;
     juce::File file;
-    juce::ValueTree tuneState, patternsState;
+    juce::ValueTree tuneState, patternsState, playlistState;
     int currentPatternId = 0, currentPatternIndex = 0;
+    PlayMode playMode = PlayMode::pattern;
+
+    /// Stops song playback at the end of the song when it isn't looping.
+    struct SongEndWatcher  : juce::Timer
+    {
+        explicit SongEndWatcher (Project& p) : project (p) {}
+        void timerCallback() override;
+        Project& project;
+    };
+    SongEndWatcher songEndWatcher { *this };
     te::EditItemID selectedChannelID;
     te::Plugin::Ptr masterMeterPlugin;
     juce::uint64 changeCounter = 0, savedChangeCounter = 0;
     bool ignoreTreeChanges = false;
     bool forceUnsaved = false;
     bool structureDirty = false, transportDirty = false, selectionDirty = false, notesDirty = false,
-         patternsDirty = false;
+         patternsDirty = false, playlistDirty = false;
     juce::ListenerList<Listener> listeners;
 
     void initialiseTuneState();
     void initialisePatterns();
+    void initialisePlaylist();
+    double getPlacementLength (const juce::ValueTree&) const;
+    double songStartBeat = 0.0;  // where song playback starts and stop returns to
     void ensureMasterMeter();
     void syncTimeline();
     void storeCurrentPattern();
     juce::ValueTree findPattern (int id) const;
+    juce::ValueTree findPlacement (int id) const;
+    int getPatternAreaStartBar() const;
     int getPatternStartBar (int id) const;
+    te::TimeRange getPlayRange() const;
+    te::MidiClip* findPlacementClip (te::AudioTrack&, int placementId) const;
+    void fillPlacement (te::AudioTrack&, const juce::ValueTree& placement);
+    void propagatePatternNotes (te::AudioTrack&, int patternId);
+    void removePlacementClips (int placementId);
     juce::String makeUniquePatternName() const;
     te::MidiClip* getOrCreatePatternClip (te::AudioTrack&, int patternId);
     void flushPluginState();
