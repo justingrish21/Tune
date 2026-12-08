@@ -9,10 +9,10 @@ namespace
                           private juce::Timer
     {
     public:
-        explicit PluginWindow (te::Plugin& p)
+        PluginWindow (te::Plugin& p, TuneUIBehaviour& b)
             : juce::DocumentWindow (TuneUIBehaviour::windowTitleFor (p), juce::Colours::black,
                                     juce::DocumentWindow::closeButton | juce::DocumentWindow::minimiseButton, true),
-              plugin (p)
+              plugin (p), behaviour (b)
         {
             setUsingNativeTitleBar (true);
             getConstrainer()->setMinimumOnscreenAmounts (0x10000, 50, 30, 50);
@@ -73,6 +73,7 @@ namespace
 
     private:
         te::Plugin& plugin;
+        TuneUIBehaviour& behaviour;
         std::unique_ptr<te::Plugin::EditorComponent> editor;
         bool updateStoredBounds = false;
 
@@ -106,6 +107,18 @@ namespace
         }
 
         void closeButtonPressed() override  { plugin.windowState->closeWindowExplicitly(); }
+
+        bool keyPressed (const juce::KeyPress& key) override
+        {
+            return behaviour.onUnusedKey != nullptr && behaviour.onUnusedKey (key);
+        }
+
+        void activeWindowStatusChanged() override
+        {
+            if (! isActiveWindow() && behaviour.onWindowDeactivated != nullptr)
+                behaviour.onWindowDeactivated();
+        }
+
         float getDesktopScaleFactor() const override  { return 1.0f; }
 
         void timerCallback() override
@@ -140,7 +153,7 @@ std::unique_ptr<juce::Component> TuneUIBehaviour::createPluginWindow (te::Plugin
         struct Blocker : public juce::Component { void inputAttemptWhenModal() override {} };
         Blocker blocker;
         blocker.enterModalState (false);
-        w = std::make_unique<PluginWindow> (plugin);
+        w = std::make_unique<PluginWindow> (plugin, *this);
     }
 
     if (w->getEditor() == nullptr)
@@ -169,6 +182,11 @@ void TuneUIBehaviour::showWarningAlert (const juce::String& title, const juce::S
 {
     juce::AlertWindow::showAsync (juce::MessageBoxOptions::makeOptionsOk (juce::MessageBoxIconType::NoIcon,
                                                                           title, message, "OK"), nullptr);
+}
+
+bool TuneUIBehaviour::isPluginWindow (const juce::Component& c)
+{
+    return dynamic_cast<const PluginWindow*> (&c) != nullptr;
 }
 
 juce::String TuneUIBehaviour::windowTitleFor (te::Plugin& p)

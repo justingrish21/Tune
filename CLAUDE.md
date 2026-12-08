@@ -32,7 +32,8 @@ cmake/                  Dependencies.cmake (ASIO SDK, Catch2), TuneDeps.cmake (t
 external/tracktion_engine   pinned submodule (develop, includes JUCE as its own submodule)
 resources/fonts, icons  Inter (OFL) and Lucide (ISC) - embedded as TuneBinaryData
 src/engine/             tune_core: no UI. TuneEngine, Project, PluginCatalog, Autosave, LiveInput, Music.h
-src/app/                Main, Session (open/save/recovery), MainComponent (commands, menus), ComputerKeyboard
+src/app/                Main, Session (open/save/recovery), MainComponent (commands, menus), ComputerKeyboard,
+                        PluginWindowKeys
 src/ui/design/          Theme (palette, metrics), Fonts, Icons, TuneLookAndFeel
 src/ui/controls/        IconButton, ValueField, Knob, Fader, LevelMeter, ReadoutBubble, SearchField
 src/ui/shell/           TransportBar, StatusBar, ChannelList, Inspector, PluginBrowser
@@ -103,6 +104,13 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
   `MonitorMode::on` (`automatic` only plays while armed). Tracktion recreates MIDI devices
   on every rescan and a recreated virtual device can come back as `automatic`, so
   `LiveInput::routeTo` re-applies `on` each time and then calls `edit.restartPlayback()`.
+- Typing keyboard in plugin windows (FL-style): a plugin editor is a native view, so its keys
+  never reach JUCE. `PluginWindowKeys` (`_mac.mm`: local NSEvent monitor; `_windows.cpp`:
+  WH_GETMESSAGE hook) takes the piano keys typed into plugin windows before the plugin sees
+  them, unless Cmd/Ctrl/Alt is held or a native text field has focus. Text boxes a plugin draws
+  itself can't be told apart, so with the typing keyboard on (Ctrl+T) their piano letters play
+  notes, as in FL. Other keys the plugin passes on reach `PluginWindow::keyPressed`, which runs
+  Tune's shortcut on the main window, so Space and friends work from a plugin window too.
 - `MidiInputDeviceNode` throws away live MIDI that arrives while the graph isn't processing
   (a gap longer than about 2 blocks + 100 ms, or while a rebuilt graph takes over). A lost
   note-off hangs a note, so `LiveInput` repeats each note-off 250 ms and 1 s later; pressing

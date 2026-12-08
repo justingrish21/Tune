@@ -8,6 +8,8 @@ add_executable(tune_tests
     ChannelTests.cpp
     ExternalPluginTests.cpp
     LiveInputTests.cpp
+    ComputerKeyboardTests.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ComputerKeyboard.cpp
     PerformanceTests.cpp)
 
 target_link_libraries(tune_tests PRIVATE tune_core tune_warnings Catch2::Catch2)

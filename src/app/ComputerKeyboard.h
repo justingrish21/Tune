@@ -6,7 +6,8 @@ namespace tune
 {
 /**
     Plays the selected channel from the computer keyboard (two piano rows, see
-    music::keyboardSemitone). Attach it as a KeyListener to the main window's content.
+    music::keyboardSemitone). Attach it as a KeyListener to the main window; PluginWindowKeys feeds it the keys
+    typed into plugin windows.
 
     Key-up events aren't reliable across platforms, so like JUCE's MidiKeyboardComponent it
     polls which mapped keys are physically down whenever the key state changes.
@@ -33,6 +34,10 @@ public:
     /// Releases every held note (focus lost, window deactivated, channel changed).
     void releaseAll();
 
+    /// A key pressed or released while a plugin window is in front (see PluginWindowKeys).
+    /// Plays or releases it if it is one of the keyboard's keys; returns true if it was.
+    bool handleKeyFromPluginWindow (juce::juce_wchar key, bool isDown);
+
     std::function<void()> onStateChanged;
 
     bool keyPressed (const juce::KeyPress&, juce::Component*) override;
@@ -46,8 +51,10 @@ private:
 
     struct HeldKey { juce::juce_wchar key; int note; };
     std::vector<HeldKey> held;
+    std::vector<juce::juce_wchar> pluginWindowKeysDown; // JUCE never sees these keys
 
     bool update (bool allowNewNotes);
+    bool isPhysicallyDown (juce::juce_wchar) const;
     static bool typingIntoTextField();
 };
 

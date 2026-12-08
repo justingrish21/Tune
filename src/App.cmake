@@ -30,6 +30,7 @@ target_sources(Tune PRIVATE
     app/Session.h                   app/Session.cpp
     app/MainComponent.h             app/MainComponent.cpp
     app/ComputerKeyboard.h          app/ComputerKeyboard.cpp
+    app/PluginWindowKeys.h
 
     ui/design/Theme.h               ui/design/Theme.cpp
     ui/design/Fonts.h               ui/design/Fonts.cpp
@@ -54,6 +55,13 @@ target_sources(Tune PRIVATE
     ui/panels/PluginManager.h       ui/panels/PluginManager.cpp
     ui/panels/PluginWindow.h        ui/panels/PluginWindow.cpp
     ui/panels/PanelWindow.h         ui/panels/PanelWindow.cpp)
+
+# Catching keys before plugin editors get them is platform code.
+if(APPLE)
+    target_sources(Tune PRIVATE app/PluginWindowKeys_mac.mm)
+elseif(WIN32)
+    target_sources(Tune PRIVATE app/PluginWindowKeys_windows.cpp)
+endif()
 
 target_include_directories(Tune PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 

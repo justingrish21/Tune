@@ -70,6 +70,7 @@ void ComputerKeyboard::releaseAll()
         live.noteOff (h.note);
 
     held.clear();
+    pluginWindowKeysDown.clear();
 }
 
 bool ComputerKeyboard::typingIntoTextField()
@@ -84,7 +85,7 @@ bool ComputerKeyboard::update (bool allowNewNotes)
     // Releases first, so a key that is let go stops even while new keys are refused.
     for (auto it = held.begin(); it != held.end();)
     {
-        if (! juce::KeyPress::isKeyCurrentlyDown (it->key))
+        if (! isPhysicallyDown (it->key))
         {
             live.noteOff (it->note);
             it = held.erase (it);
@@ -103,7 +104,7 @@ bool ComputerKeyboard::update (bool allowNewNotes)
     {
         const auto key = *p;
 
-        if (! juce::KeyPress::isKeyCurrentlyDown (key))
+        if (! isPhysicallyDown (key))
             continue;
 
         anyMappedKeyDown = true;
@@ -150,6 +151,41 @@ bool ComputerKeyboard::keyStateChanged (bool isKeyDown, juce::Component*)
                           && ! (mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown());
 
     return update (allowNew) && allowNew;
+}
+
+bool ComputerKeyboard::isPhysicallyDown (juce::juce_wchar key) const
+{
+    return juce::KeyPress::isKeyCurrentlyDown (key)
+        || std::find (pluginWindowKeysDown.begin(), pluginWindowKeysDown.end(), key) != pluginWindowKeysDown.end();
+}
+
+bool ComputerKeyboard::handleKeyFromPluginWindow (juce::juce_wchar key, bool isDown)
+{
+    key = juce::CharacterFunctions::toLowerCase (key);
+
+    if (! music::keyboardSemitone (key).has_value())
+        return false;
+
+    const auto found = std::find (pluginWindowKeysDown.begin(), pluginWindowKeysDown.end(), key);
+
+    if (isDown)
+    {
+        if (! enabled)
+            return false;
+
+        if (found == pluginWindowKeysDown.end())
+            pluginWindowKeysDown.push_back (key);
+    }
+    else
+    {
+        if (found == pluginWindowKeysDown.end())
+            return false; // pressed before a releaseAll(), or never taken: not ours any more
+
+        pluginWindowKeysDown.erase (found);
+    }
+
+    update (isDown);
+    return true;
 }
 
 } // namespace tune

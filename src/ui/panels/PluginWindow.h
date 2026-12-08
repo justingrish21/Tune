@@ -27,6 +27,17 @@ public:
 
     /// The title plugin windows show: "Channel — Plugin".
     static juce::String windowTitleFor (te::Plugin&);
+
+    /// True for the top-level windows that hold plugin editors.
+    static bool isPluginWindow (const juce::Component&);
+
+    /// Keys that reach a plugin window without being used (the plugin passed them on) go
+    /// here, so Tune's shortcuts (Space, Ctrl+S, ...) still work while a plugin is in front.
+    std::function<bool (const juce::KeyPress&)> onUnusedKey;
+
+    /// Called when a plugin window stops being the active window (keys released after that
+    /// never reach Tune, so held typing-keyboard notes must be let go).
+    std::function<void()> onWindowDeactivated;
 };
 
 } // namespace tune::ui

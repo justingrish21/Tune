@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "PluginWindowKeys.h"
 #include "ui/design/Theme.h"
 #include "ui/design/TuneLookAndFeel.h"
 #include "ui/panels/PluginWindow.h"
@@ -59,7 +60,7 @@ class MainWindow  : public juce::DocumentWindow
 public:
     MainWindow (Session& s, juce::ApplicationCommandManager& cm, ComputerKeyboard& k)
         : juce::DocumentWindow ("Tune", ui::colours().window, juce::DocumentWindow::allButtons),
-          session (s), keyboard (k)
+          session (s), keyboard (k), commandManager (cm)
     {
         setUsingNativeTitleBar (true);
         setResizable (true, false);
@@ -112,6 +113,22 @@ public:
         juce::JUCEApplication::getInstance()->systemRequestedQuit();
     }
 
+    /// Performs the command a shortcut key is mapped to, as if it had been pressed in this
+    /// window (used for keys pressed while a plugin window is in front).
+    bool performShortcut (const juce::KeyPress& key)
+    {
+        const auto id = commandManager.getKeyMappings()->findCommandForKeyPress (key);
+
+        if (id == 0)
+            return false;
+
+        juce::ApplicationCommandTarget::InvocationInfo info (id);
+        info.invocationMethod = juce::ApplicationCommandTarget::InvocationInfo::fromKeyPress;
+        info.keyPress = key;
+        info.isKeyDown = true;
+        return content->invoke (info, false);
+    }
+
     void activeWindowStatusChanged() override
     {
         // A key released while another window has focus never reaches us: let go of everything.
@@ -128,6 +145,7 @@ public:
 private:
     Session& session;
     ComputerKeyboard& keyboard;
+    juce::ApplicationCommandManager& commandManager;
     MainComponent* content = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainWindow)
@@ -152,7 +170,9 @@ public:
         juce::LookAndFeel::setDefaultLookAndFeel (lookAndFeel.get());
 
         TuneEngine::Options options;
-        options.uiBehaviour = std::make_unique<ui::TuneUIBehaviour>();
+        auto behaviour = std::make_unique<ui::TuneUIBehaviour>();
+        uiBehaviour = behaviour.get();
+        options.uiBehaviour = std::move (behaviour);
         engine = std::make_unique<TuneEngine> (std::move (options));
         installCrashLogging (engine->getSettingsFolder());
 
@@ -169,11 +189,26 @@ public:
 
         mainWindow = std::make_unique<MainWindow> (*session, *commandManager, *keyboard);
 
+        // Plugin windows: the typing keyboard still plays, and shortcuts still work.
+        uiBehaviour->onUnusedKey = [this] (const juce::KeyPress& key) { return mainWindow->performShortcut (key); };
+        uiBehaviour->onWindowDeactivated = [this] { keyboard->releaseAll(); };
+        pluginWindowKeys = std::make_unique<PluginWindowKeys> (
+            [this] (juce::juce_wchar key, bool isDown) { return keyboard->handleKeyFromPluginWindow (key, isDown); },
+            [] (juce::Component& window) { return ui::TuneUIBehaviour::isPluginWindow (window); });
+
         session->start (fileFromCommandLine (commandLine));
     }
 
     void shutdown() override
     {
+        pluginWindowKeys.reset();
+
+        if (uiBehaviour != nullptr)
+        {
+            uiBehaviour->onUnusedKey = nullptr;
+            uiBehaviour->onWindowDeactivated = nullptr;
+        }
+
         mainWindow.reset();
         keyboard.reset();
         commandManager.reset();
@@ -226,6 +261,8 @@ private:
     std::unique_ptr<juce::ApplicationCommandManager> commandManager;
     std::unique_ptr<ComputerKeyboard> keyboard;
     std::unique_ptr<MainWindow> mainWindow;
+    std::unique_ptr<PluginWindowKeys> pluginWindowKeys;
+    ui::TuneUIBehaviour* uiBehaviour = nullptr; // owned by the engine
     bool quitting = false;
 
     static juce::File fileFromCommandLine (const juce::String& commandLine)
