@@ -93,6 +93,29 @@ public:
             g.fillRect (endX, 0.0f, 1.5f, (float) getHeight());
         }
 
+        // Ghost notes: the other channels' notes in this pattern, faded, behind this channel's.
+        if (owner.ghostNotes)
+        {
+            for (auto* other : p.getChannels())
+            {
+                if (other == owner.track())
+                    continue;
+
+                if (auto* otherClip = p.getPatternClip (*other))
+                {
+                    g.setColour (other->getColour().withAlpha (0.28f));
+
+                    for (auto* n : otherClip->getSequence().getNotes())
+                    {
+                        const auto r = owner.noteBounds (*n);
+
+                        if (g.clipRegionIntersects (r.getSmallestIntegerContainer().expanded (1)))
+                            g.fillRoundedRectangle (r.reduced (1.0f, 2.0f), 2.0f);
+                    }
+                }
+            }
+        }
+
         // Notes.
         if (auto* list = owner.notes())
         {
@@ -137,6 +160,14 @@ public:
             g.drawRect (band, 1.0f);
         }
 
+        // Slice line.
+        if (dragMode == DragMode::slice)
+        {
+            const auto x = owner.beatToX (sliceBeat);
+            g.setColour (c.danger);
+            g.drawLine (x, juce::jmin (bandStart.y, bandEnd.y) - 4.0f, x, juce::jmax (bandStart.y, bandEnd.y) + 4.0f, 2.0f);
+        }
+
         // Playhead.
         if (owner.lastPlayBeat >= 0.0)
         {
@@ -145,12 +176,14 @@ public:
         }
     }
 
+    void updateCursor()
+    {
+        setMouseCursor (cursorFor (getMouseXYRelative().toFloat()));
+    }
+
     void mouseMove (const juce::MouseEvent& e) override
     {
-        auto* n = noteAt (e.position);
-        setMouseCursor (n != nullptr && isOnRightEdge (*n, e.position.x) ? juce::MouseCursor::LeftRightResizeCursor
-                        : n != nullptr ? juce::MouseCursor::DraggingHandCursor
-                                       : juce::MouseCursor::NormalCursor);
+        setMouseCursor (cursorFor (e.position));
     }
 
     void mouseDown (const juce::MouseEvent& e) override
@@ -164,15 +197,25 @@ public:
         auto& p = owner.project();
         p.beginUndoStep();
         auto* n = noteAt (e.position);
+        const auto activeTool = owner.tool;
 
-        if (e.mods.isPopupMenu())
+        if (e.mods.isPopupMenu() || activeTool == Tool::erase)
         {
             dragMode = DragMode::erase;
             eraseAt (e.position);
             return;
         }
 
-        if (e.mods.isCommandDown() || (n == nullptr && e.mods.isShiftDown()))
+        if (activeTool == Tool::slice)
+        {
+            dragMode = DragMode::slice;
+            sliceBeat = juce::jmax (0.0, owner.snapRound (owner.xToBeat (e.position.x)));
+            bandStart = bandEnd = e.position;
+            repaint();
+            return;
+        }
+
+        if (e.mods.isCommandDown() || (n == nullptr && (e.mods.isShiftDown() || activeTool == Tool::select)))
         {
             dragMode = DragMode::select;
             bandStart = bandEnd = e.position;
@@ -221,11 +264,47 @@ public:
             if (auto* note = list->getNoteFor (added))
             {
                 owner.selection = { added };
-                dragMode = DragMode::move;
-                startDrag (*note, e.position);
                 owner.audition (pitch);
+
+                if (activeTool == Tool::paint)
+                {
+                    // Keep laying down notes, one per note length, as the mouse moves right.
+                    dragMode = DragMode::paint;
+                    paintNext = start + owner.lastLength;
+                }
+                else
+                {
+                    dragMode = DragMode::move;
+                    startDrag (*note, e.position);
+                }
             }
         }
+
+        owner.repaintNotes();
+    }
+
+    void paintTo (juce::Point<float> pos)
+    {
+        const auto beat = owner.xToBeat (pos.x);
+        const auto pitch = owner.yToPitch (pos.y);
+
+        if (beat < paintNext || owner.lastLength <= 0.0)
+            return;
+
+        owner.edit ([&] (te::MidiList& list, juce::UndoManager& um)
+        {
+            while (paintNext <= beat)
+            {
+                if (auto* note = list.addNote (pitch, te::BeatPosition::fromBeats (paintNext),
+                                               te::BeatDuration::fromBeats (owner.lastLength), owner.lastVelocity, 0, &um))
+                    owner.selection.add (note->state);
+
+                paintNext += owner.lastLength;
+            }
+        });
+
+        if (pitch != owner.auditioning)
+            owner.audition (pitch);
 
         owner.repaintNotes();
     }
@@ -237,6 +316,8 @@ public:
             case DragMode::move:    dragNotes (e.position, false); break;
             case DragMode::resize:  dragNotes (e.position, true); break;
             case DragMode::erase:   eraseAt (e.position); break;
+            case DragMode::paint:   paintTo (e.position); break;
+            case DragMode::slice:   bandEnd = e.position; repaint(); break;
             case DragMode::select:
             {
                 bandEnd = e.position;
@@ -261,6 +342,15 @@ public:
     {
         if (dragMode == DragMode::select)
             repaint();
+
+        if (dragMode == DragMode::slice)
+        {
+            // Splits every note the line crossed (a click splits the note under it).
+            const auto a = owner.yToPitch (bandStart.y), b = owner.yToPitch (bandEnd.y);
+            dragMode = DragMode::none;
+            owner.sliceNotes (sliceBeat, juce::jmin (a, b), juce::jmax (a, b));
+            repaint();
+        }
 
         dragMode = DragMode::none;
         originals.clear();
@@ -290,7 +380,27 @@ public:
     }
 
 private:
-    enum class DragMode { none, move, resize, select, erase };
+    enum class DragMode { none, move, resize, select, erase, paint, slice };
+    using Tool = PianoRoll::Tool;
+
+    double paintNext = 0.0, sliceBeat = 0.0;
+
+    juce::MouseCursor cursorFor (juce::Point<float> pos) const
+    {
+        switch (owner.tool)
+        {
+            case Tool::erase:   return juce::MouseCursor::CrosshairCursor;
+            case Tool::slice:   return juce::MouseCursor::IBeamCursor;
+            case Tool::draw:
+            case Tool::paint:
+            case Tool::select:  break;
+        }
+
+        auto* n = noteAt (pos);
+        return n != nullptr && isOnRightEdge (*n, pos.x) ? juce::MouseCursor::LeftRightResizeCursor
+             : n != nullptr ? juce::MouseCursor::DraggingHandCursor
+                            : juce::MouseCursor::NormalCursor;
+    }
 
     struct Original
     {
@@ -687,9 +797,140 @@ PianoRoll::PianoRoll (Session& s, AppActions& a) : session (s), actions (a)
     };
     addAndMakeVisible (snapBox);
 
+    auto& settings = session.engine().getSettings();
+    const auto savedTool = settings.getIntValue ("tune.pianoRoll.tool", (int) Tool::draw);
+    tool = juce::isPositiveAndBelow (savedTool, 5) ? (Tool) savedTool : Tool::draw;
+    ghostNotes = settings.getBoolValue ("tune.pianoRoll.ghostNotes", true);
+
+    const std::pair<IconButton*, Tool> tools[] = { { &drawButton, Tool::draw }, { &paintButton, Tool::paint },
+                                                   { &eraseButton, Tool::erase }, { &selectButton, Tool::select },
+                                                   { &sliceButton, Tool::slice } };
+    int shortcut = 1;
+
+    for (auto [button, t] : tools)
+    {
+        button->setClickingTogglesState (false);
+        button->setTooltip (toolName (t) + " tool (Alt+" + juce::String (shortcut++) + ")");
+        button->onClick = [this, t = t] { setTool (t); };
+        button->setWantsKeyboardFocus (false);
+        addAndMakeVisible (button);
+    }
+
+    cutButton.setTooltip ("Cut the selected notes (Ctrl+X)");
+    copyButton.setTooltip ("Copy the selected notes (Ctrl+C)");
+    pasteButton.setTooltip ("Paste notes (Ctrl+V)");
+    cutButton.onClick = [this] { cutSelected(); };
+    copyButton.onClick = [this] { copySelected(); };
+    pasteButton.onClick = [this] { paste(); };
+    ghostButton.onClick = [this] { setGhostNotesShown (! ghostNotes); };
+    fullScreenButton.onClick = [this] { if (onFullScreenClicked) onFullScreenClicked(); };
+
+    for (auto* b : { &cutButton, &copyButton, &pasteButton, &ghostButton, &fullScreenButton })
+    {
+        b->setWantsKeyboardFocus (false);
+        addAndMakeVisible (b);
+    }
+
     session.addListener (this);
     project().addListener (this);
     channelOrPatternChanged();
+    updateToolButtons();
+}
+
+juce::String PianoRoll::toolName (Tool t)
+{
+    switch (t)
+    {
+        case Tool::draw:    return "Draw";
+        case Tool::paint:   return "Paint";
+        case Tool::erase:   return "Delete";
+        case Tool::select:  return "Select";
+        case Tool::slice:   return "Slice";
+    }
+
+    return {};
+}
+
+void PianoRoll::setTool (Tool t)
+{
+    tool = t;
+    session.engine().getSettings().setValue ("tune.pianoRoll.tool", (int) t);
+    updateToolButtons();
+}
+
+void PianoRoll::setGhostNotesShown (bool shouldShow)
+{
+    ghostNotes = shouldShow;
+    session.engine().getSettings().setValue ("tune.pianoRoll.ghostNotes", shouldShow);
+    updateToolButtons();
+    grid->repaint();
+}
+
+void PianoRoll::setFullScreenShown (bool isFullScreen)
+{
+    fullScreenButton.setIcon (isFullScreen ? "minimize-2" : "maximize-2");
+    fullScreenButton.setTooltip (isFullScreen ? "Leave full screen (Ctrl+Shift+F)" : "Full screen piano roll (Ctrl+Shift+F)");
+}
+
+void PianoRoll::updateToolButtons()
+{
+    drawButton.setToggleState (tool == Tool::draw, juce::dontSendNotification);
+    paintButton.setToggleState (tool == Tool::paint, juce::dontSendNotification);
+    eraseButton.setToggleState (tool == Tool::erase, juce::dontSendNotification);
+    selectButton.setToggleState (tool == Tool::select, juce::dontSendNotification);
+    sliceButton.setToggleState (tool == Tool::slice, juce::dontSendNotification);
+    ghostButton.setToggleState (ghostNotes, juce::dontSendNotification);
+
+    const bool editable = hasChannel();
+    cutButton.setEnabled (editable && hasSelection());
+    copyButton.setEnabled (editable && hasSelection());
+    pasteButton.setEnabled (editable && canPaste());
+    grid->updateCursor();
+}
+
+void PianoRoll::sliceNotes (double beat, int lowPitch, int highPitch)
+{
+    constexpr double minimum = 1.0e-4;
+
+    auto crosses = [&] (const te::MidiNote& n)
+    {
+        return n.getNoteNumber() >= lowPitch && n.getNoteNumber() <= highPitch
+                && n.getStartBeat().inBeats() < beat - minimum && n.getEndBeat().inBeats() > beat + minimum;
+    };
+
+    auto* list = notes();
+
+    if (list == nullptr || std::none_of (list->getNotes().begin(), list->getNotes().end(),
+                                         [&] (auto* n) { return crosses (*n); }))
+        return;
+
+    juce::Array<juce::ValueTree> pieces;
+
+    edit ([&] (te::MidiList& l, juce::UndoManager& um)
+    {
+        juce::Array<te::MidiNote*> toSplit;
+
+        for (auto* n : l.getNotes())
+            if (crosses (*n))
+                toSplit.add (n);
+
+        for (auto* n : toSplit)
+        {
+            const auto start = n->getStartBeat().inBeats();
+            const auto end = n->getEndBeat().inBeats();
+            const auto pitch = n->getNoteNumber();
+            const auto velocity = n->getVelocity();
+
+            n->setStartAndLength (te::BeatPosition::fromBeats (start), te::BeatDuration::fromBeats (beat - start), &um);
+
+            if (auto* right = l.addNote (pitch, te::BeatPosition::fromBeats (beat), te::BeatDuration::fromBeats (end - beat),
+                                         velocity, 0, &um))
+                pieces.add (right->state);
+        }
+    });
+
+    selection = pieces;
+    repaintNotes();
 }
 
 PianoRoll::~PianoRoll()
@@ -836,6 +1077,7 @@ void PianoRoll::copySelected()
             board.push_back ({ n->getNoteNumber(), n->getStartBeat().inBeats(), n->getLengthBeats().inBeats(), n->getVelocity() });
 
     actions.flash (board.size() == 1 ? "Copied 1 note." : "Copied " + juce::String ((int) board.size()) + " notes.");
+    updateToolButtons(); // Paste is available now
 }
 
 void PianoRoll::cutSelected()
@@ -889,16 +1131,14 @@ void PianoRoll::duplicate()
         }
     }
 
-    // Like FL: the copy goes after the selection, lined up on whole beats (whole bars when
-    // duplicating everything).
+    // Like FL: the copy goes into the next bar(s) after the selection, at the same place in
+    // the bar, and becomes the selection, so pressing it again keeps going.
     const auto bar = project().getBeatsPerBar();
-    const auto beat = project().getStepLength().inBeats() * project().getStepsPerBeat();
-    const auto unit = selection.isEmpty() || end - start >= bar - 1.0e-6 ? bar : beat;
-    const auto span = selection.isEmpty() ? std::ceil (end / unit - 1.0e-6) * unit
-                                          : std::ceil ((end - std::floor (start / unit + 1.0e-6) * unit) / unit - 1.0e-6) * unit;
+    const auto firstBar = selection.isEmpty() ? 0.0 : std::floor (start / bar + 1.0e-6) * bar;
+    const auto span = std::ceil ((end - firstBar) / bar - 1.0e-6) * bar;
 
     project().beginUndoStep();
-    addNotes (data, juce::jmax (unit, span));
+    addNotes (data, juce::jmax (bar, span));
 }
 
 void PianoRoll::quantize()
@@ -1089,6 +1329,7 @@ void PianoRoll::repaintNotes()
 {
     grid->repaint();
     velocityLane->repaint();
+    updateToolButtons(); // cut/copy follow the selection
 }
 
 void PianoRoll::channelOrPatternChanged()
@@ -1174,7 +1415,7 @@ void PianoRoll::paint (juce::Graphics& g)
     g.drawText ("Piano Roll", header, juce::Justification::centredLeft, false);
 
     const auto titleWidth = (int) juce::GlyphArrangement::getStringWidth (fonts::semibold (fonts::title), "Piano Roll");
-    auto detail = header.withTrimmedLeft (titleWidth + metrics::m).withTrimmedRight (snapBox.getWidth() + metrics::m);
+    auto detail = header.withTrimmedLeft (titleWidth + metrics::m).withRight (toolsArea.getX() - metrics::m);
     auto& p = project();
     const auto pattern = p.getCurrentPattern();
 
@@ -1217,7 +1458,31 @@ void PianoRoll::resized()
 {
     auto r = getLocalBounds();
     headerArea = r.removeFromTop (headerHeight);
-    snapBox.setBounds (headerArea.reduced (metrics::l, 0).removeFromRight (120).withSizeKeepingCentre (120, 26));
+
+    // Header, right to left: full screen, snap, ghost notes, clipboard, tools.
+    {
+        auto h = headerArea.reduced (metrics::l, 0);
+        const int bw = 28, bh = 26;
+        auto place = [&] (juce::Component& c, int w) { c.setBounds (h.removeFromRight (w).withSizeKeepingCentre (w, bh)); };
+
+        place (fullScreenButton, bw);
+        h.removeFromRight (metrics::s);
+        place (snapBox, 110);
+        h.removeFromRight (metrics::m);
+        place (ghostButton, bw);
+        h.removeFromRight (metrics::m);
+
+        for (auto* b : { &pasteButton, &copyButton, &cutButton })
+            place (*b, bw);
+
+        h.removeFromRight (metrics::m);
+        const auto toolsRight = h.getRight();
+
+        for (auto* b : { &sliceButton, &selectButton, &eraseButton, &paintButton, &drawButton })
+            place (*b, bw);
+
+        toolsArea = juce::Rectangle<int>::leftTopRightBottom (h.getRight(), headerArea.getY(), toolsRight, headerArea.getBottom());
+    }
 
     hScroll.setBounds (r.removeFromBottom (scrollBarSize).withTrimmedLeft (keysWidth).withTrimmedRight (scrollBarSize));
     auto lane = r.removeFromBottom (velocityHeight);

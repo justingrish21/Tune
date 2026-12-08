@@ -277,10 +277,16 @@ std::vector<Workspace::Pane*> Workspace::shownPanes()
     std::vector<Pane*> result;
 
     for (auto& p : panes)
-        if (p.shown && ! p.detached)
+        if (p.shown && ! p.detached && (maximised == nullptr || p.component == maximised))
             result.push_back (&p);
 
     return result;
+}
+
+void Workspace::setMaximised (juce::Component* c)
+{
+    maximised = c;
+    layout();
 }
 
 void Workspace::save()
@@ -310,7 +316,7 @@ void Workspace::layout()
 
     for (auto& p : panes)
         if (! p.detached)
-            p.component->setVisible (p.shown);
+            p.component->setVisible (p.shown && (maximised == nullptr || p.component == maximised));
 
     if (shown.empty())
         return;

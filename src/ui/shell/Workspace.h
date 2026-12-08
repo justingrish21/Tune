@@ -28,6 +28,10 @@ public:
 
     bool isDetached (const juce::Component&) const;
     void setDetached (juce::Component&, bool);
+    /// Shows only this editor (null: all of them again). Not remembered.
+    void setMaximised (juce::Component*);
+    juce::Component* getMaximised() const noexcept { return maximised; }
+
     /// The detached editor's window, or null.
     juce::DocumentWindow* getWindow (const juce::Component&) const;
 
@@ -55,6 +59,7 @@ private:
     class EditorWindow;
 
     juce::PropertiesFile& settings;
+    juce::Component* maximised = nullptr;
     std::list<Pane> panes;  // stable addresses: dividers point at them
     void openWindow (Pane&);
     void closeWindow (Pane&);

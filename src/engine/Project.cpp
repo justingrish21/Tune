@@ -381,20 +381,54 @@ te::AudioTrack* Project::addInstrumentChannel (const juce::PluginDescription& de
         return nullptr;
     }
 
-    juce::StringArray names;
-    for (auto* t : existing)
-        names.add (t->getName());
-
-    auto name = desc.name;
-    for (int n = 2; names.contains (name); ++n)
-        name = desc.name + " " + juce::String (n);
-
-    track->setName (name);
+    track->setName (uniqueChannelName (desc.name));
     track->setColour (channelColours[existing.size() % juce::numElementsInArray (channelColours)]);
     track->pluginList.insertPlugin (plugin, 0, nullptr);
 
     setSelectedChannel (track.get());
     return track.get();
+}
+
+juce::String Project::uniqueChannelName (const juce::String& base) const
+{
+    juce::StringArray names;
+    for (auto* t : getChannels())
+        names.add (t->getName());
+
+    // "Piano 2" clones to "Piano 3", not "Piano 2 2".
+    auto stem = base;
+    if (auto last = base.fromLastOccurrenceOf (" ", false, false);
+        last.isNotEmpty() && last.containsOnly ("0123456789") && base.contains (" "))
+        stem = base.upToLastOccurrenceOf (" ", false, false);
+
+    auto name = base;
+    for (int n = 2; names.contains (name); ++n)
+        name = stem + " " + juce::String (n);
+
+    return name;
+}
+
+te::AudioTrack* Project::cloneChannel (te::AudioTrack& source)
+{
+    // The instrument's and effects' current state (presets, loaded samples) goes into the
+    // copy, so it sounds the same. Notes stay with the original, as in FL Studio.
+    source.flushStateToValueTree();
+    auto state = source.state.createCopy();
+
+    for (int i = state.getNumChildren(); --i >= 0;)
+        if (te::Clip::isClipState (state.getChild (i)))
+            state.removeChild (i, nullptr);
+
+    te::EditItemID::remapIDs (state, nullptr, *edit);
+    state.setProperty (te::IDs::name, uniqueChannelName (source.getName()), nullptr);
+
+    auto track = edit->insertTrack (te::TrackInsertPoint (nullptr, &source), state, nullptr);
+    auto* clone = dynamic_cast<te::AudioTrack*> (track.get());
+
+    if (clone != nullptr)
+        setSelectedChannel (clone);
+
+    return clone;
 }
 
 void Project::removeChannel (te::AudioTrack& track)

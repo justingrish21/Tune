@@ -215,6 +215,20 @@ public:
         crash::markCleanExit();
     }
 
+    void getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info) override
+    {
+        juce::JUCEApplication::getCommandInfo (id, info);
+
+       #if ! JUCE_MAC
+        // Ctrl+Q is Quantize (FL's shortcut); Windows and Linux quit with Alt+F4.
+        if (id == juce::StandardApplicationCommandIDs::quit)
+        {
+            info.defaultKeypresses.clear();
+            info.addDefaultKeypress (juce::KeyPress::F4Key, juce::ModifierKeys::altModifier);
+        }
+       #endif
+    }
+
     void systemRequestedQuit() override
     {
         if (session == nullptr)

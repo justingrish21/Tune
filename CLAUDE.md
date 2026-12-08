@@ -167,6 +167,13 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
   key mappings and ComputerKeyboard as key listeners. Closing the window re-attaches it.
 - The Edit menu commands go to `MainComponent::editor()`: whichever of the playlist and the
   piano roll had focus last (`ui::EditorCommands`).
+- Piano roll tools (`PianoRoll::Tool`) and ghost notes are remembered in settings
+  (`tune.pianoRoll.tool`, `tune.pianoRoll.ghostNotes`). Tool shortcuts are Alt+number because
+  plain letters belong to the typing keyboard. Full screen (`switchPianoRollFullScreen`) hides
+  the browser, inspector and other panes (`Workspace::setMaximised`) and fills the screen;
+  showing or hiding a pane, or detaching the piano roll, leaves it first.
+- `Project::cloneChannel` copies the track state (plugins flushed first, so instrument and
+  effect state come along) minus its clips, with new IDs, just below the original.
 - When testing with computer use on the dev PC, part of the screen can be covered by an
   invisible window of the Claude app (screenshots hide it, clicks land on it). If clicks in
   one area do nothing, check `WindowFromPoint` before suspecting Tune.
@@ -240,6 +247,10 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | Playlist or piano roll: duplicate, quantize, delete | Ctrl+B, Ctrl+Q (Control, also on the Mac), Delete |
 | Playlist: deselect | Escape |
 | Piano roll: transpose (octave), nudge, deselect | Up/Down (Shift), Left/Right, Escape |
+| Piano roll tools: draw, paint, delete, select, slice | Alt+1 … Alt+5 |
+| Piano roll ghost notes / full screen | Alt+G / Ctrl+Shift+F |
+| Clone channel | Alt+C |
+| Quit | Cmd+Q on the Mac, Alt+F4 elsewhere (Ctrl+Q is Quantize) |
 | Playlist or piano roll zoom in / out | Ctrl+= / Ctrl+- (or Ctrl+scroll) |
 | Browser | Alt+F8 or Ctrl+Alt+B |
 | Inspector | Ctrl+Alt+I |

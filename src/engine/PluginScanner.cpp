@@ -2,6 +2,7 @@
 #include "ProcessUtils.h"
 
 #include <csignal>
+#include <cstdlib>
 
 namespace tune::scanner
 {
@@ -17,6 +18,18 @@ namespace
     juce::String commandLinePrefix()
     {
         return "--" + juce::String (helperCommandLineID) + ":";
+    }
+
+    /** Diagnostics: with TUNE_SCAN_HELPER_LOG set to a file path, the helper notes what it
+        does there (the scanner tests use this to show why a helper went away). */
+    void helperLog (const juce::String& message)
+    {
+        static const juce::String path = juce::SystemStats::getEnvironmentVariable ("TUNE_SCAN_HELPER_LOG", {});
+
+        if (path.isNotEmpty())
+            juce::File (path).appendText (juce::String (process::currentID()) + " "
+                                          + juce::String (juce::Time::getMillisecondCounter()) + " "
+                                          + message + "\n");
     }
 
     //==============================================================================
@@ -39,7 +52,11 @@ namespace
         }
 
         // Called on the message thread once the connection drops (Tune quit or ended the scan).
-        void handleConnectionLost() override    { process::quitImmediately (0); }
+        void handleConnectionLost() override
+        {
+            helperLog ("connection lost");
+            process::quitImmediately (0);
+        }
 
         // IPC thread.
         void handleMessageFromCoordinator (const juce::MemoryBlock& mb) override
@@ -48,6 +65,8 @@ namespace
 
             if (xml == nullptr)
                 return;
+
+            helperLog ("received " + xml->getTagName());
 
             if (xml->hasTagName ("HELLO"))
             {
@@ -75,7 +94,10 @@ namespace
             while (! threadShouldExit())
             {
                 if (! process::isRunning (parentID))
+                {
+                    helperLog ("Tune has gone");
                     process::quitImmediately (0);
+                }
 
                 wait (1000);
             }
@@ -98,6 +120,7 @@ namespace
 
             const auto formatName = request.getStringAttribute ("format");
             const auto file = request.getStringAttribute ("file");
+            helperLog ("scanning " + formatName + " " + file);
 
             for (auto* format : formats.getFormats())
             {
@@ -113,7 +136,8 @@ namespace
                 }
             }
 
-            sendMessageToCoordinator (encode (result));
+            const bool sent = sendMessageToCoordinator (encode (result));
+            helperLog ("found " + juce::String (result.getNumChildElements()) + (sent ? ", sent" : ", couldn't send"));
         }
     };
 }
@@ -127,12 +151,21 @@ bool startHelperIfRequested (const juce::String& commandLine,
 
     auto helper = std::make_unique<HelperProcess> (std::move (addFormats));
 
+    helperLog ("started");
+
     if (! helper->initialiseFromCommandLine (commandLine, helperCommandLineID))
+    {
+        helperLog ("couldn't connect");
         return false;
+    }
 
     // A plugin that crashes the helper ends it quietly: the scanner sees the connection
     // drop and blocks the file. No crash report, no exit handlers.
-    juce::SystemStats::setApplicationCrashHandler ([] (void*) { process::quitImmediately (1); });
+    juce::SystemStats::setApplicationCrashHandler ([] (void* info)
+    {
+        helperLog ("crashed (" + juce::String ((juce::pointer_sized_int) info) + ")");
+        process::quitImmediately (1);
+    });
 
    #if ! JUCE_WINDOWS
     // JUCE's handler leaves out SIGTRAP, which is what a failed check in a plugin (or WebKit)
@@ -140,11 +173,14 @@ bool startHelperIfRequested (const juce::String& commandLine,
     std::signal (SIGTRAP, [] (int) { process::quitImmediately (1); });
    #endif
 
+    std::atexit ([] { helperLog ("exiting normally"); });
+
    #if JUCE_MAC
     juce::Process::setDockIconVisible (false);
    #endif
 
     helper.release(); // lives until the process ends
+    helperLog ("connected");
     return true;
 }
 
@@ -176,7 +212,9 @@ public:
             return false;
 
         // A cold start of the app (first launch, Gatekeeper checks) can take a while.
-        return helloArrived.wait (30000) && helperID > 0;
+        const bool ok = helloArrived.wait (30000) && helperID > 0;
+        helperLog ("scanner: launched helper " + juce::String (helperID.load()) + (ok ? "" : ", no reply"));
+        return ok;
     }
 
     Result scan (const juce::String& formatName, const juce::String& file,
@@ -227,14 +265,18 @@ public:
                 }
             }
 
-            if (lost)
+            // A crashed helper is noticed at once, not when its pings stop (8 seconds).
+            if (lost || ! process::isRunning (helperID))
                 return Result::crashed;
 
             if (cancelled)
                 return Result::cancelled;
 
             if (juce::Time::getMillisecondCounter() - start > static_cast<juce::uint32> (timeoutMs))
+            {
+                helperLog ("scanner: timed out scanning " + file);
                 return Result::timedOut;
+            }
         }
     }
 
@@ -275,6 +317,7 @@ private:
 
     void handleConnectionLost() override
     {
+        helperLog ("scanner: connection to helper " + juce::String (helperID.load()) + " lost");
         lost = true;
         replyArrived.signal();
         helloArrived.signal();

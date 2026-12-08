@@ -249,3 +249,61 @@ TEST_CASE ("Channel volume scales the rendered output", "[channels][render][mixi
     REQUIRE (full > 0.01f);
     CHECK_THAT (juce::Decibels::gainToDecibels (quiet / full), Catch::Matchers::WithinAbs (-12.0, 0.5));
 }
+
+TEST_CASE ("Cloning a channel copies its instrument, effects and settings but not its notes", "[channels]")
+{
+    auto p = Project::createNew (test::engine());
+    auto& track = addSynthChannel (*p);
+    auto& other = addSynthChannel (*p);
+    p->renameChannel (other, "Bass");
+    juce::String error;
+
+    auto* rev = p->addEffect (track, reverb(), error);
+    REQUIRE (rev != nullptr);
+    auto* revParam = rev->getAutomatableParameter (0).get();
+    REQUIRE (revParam != nullptr);
+    revParam->setParameter (0.123f, juce::sendNotificationSync);
+
+    p->beginUndoStep();
+    p->setChannelVolumeDb (track, -9.0f);
+    p->setChannelPan (track, 0.4f);
+    p->setChannelColour (track, juce::Colours::orange);
+    p->setSelectedChannel (&track);
+    p->setStep (track, 0, true);
+
+    p->beginUndoStep();
+    auto* clone = p->cloneChannel (track);
+    REQUIRE (clone != nullptr);
+
+    auto channels = p->getChannels();
+    REQUIRE (channels.size() == 3);
+    CHECK (channels[1] == clone);           // just below the original
+    CHECK (channels[2] == &other);
+    CHECK (p->getSelectedChannel() == clone);
+    CHECK (clone->getName() == track.getName() + " 2");
+    CHECK (clone->itemID != track.itemID);
+    CHECK (clone->getColour() == juce::Colours::orange);
+    CHECK_THAT (p->getChannelVolumeDb (*clone), Catch::Matchers::WithinAbs (-9.0, 0.01));
+    CHECK_THAT (p->getChannelPan (*clone), Catch::Matchers::WithinAbs (0.4, 0.001));
+
+    REQUIRE (p->getInstrument (*clone) != nullptr);
+    CHECK (p->getInstrument (*clone) != p->getInstrument (track));
+    auto effects = p->getEffects (*clone);
+    REQUIRE (effects.size() == 1);
+    CHECK (effects[0] != rev);
+    CHECK_THAT (effects[0]->getAutomatableParameter (0)->getCurrentValue(), Catch::Matchers::WithinAbs (0.123, 0.001));
+
+    CHECK (p->isStepOn (track, 0));
+    CHECK_FALSE (p->isStepOn (*clone, 0));
+    CHECK (clone->getClips().isEmpty());
+
+    // Cloning the clone counts on: "Name 3", not "Name 2 2".
+    p->beginUndoStep();
+    auto* third = p->cloneChannel (*clone);
+    REQUIRE (third != nullptr);
+    CHECK (third->getName() == track.getName() + " 3");
+
+    p->undo();
+    p->undo();
+    CHECK (p->getChannels().size() == 2);
+}

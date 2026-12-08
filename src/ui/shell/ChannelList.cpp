@@ -528,6 +528,11 @@ private:
         m.addItem ("Piano Roll", [this] { project().setSelectedChannel (track.get()); owner.actions.showPianoRoll(); });
         m.addItem ("Rename", [this] { startRenaming(); });
         m.addSubMenu ("Colour", colourMenu);
+        m.addItem ("Clone Channel", [this]
+        {
+            project().beginUndoStep();
+            project().cloneChannel (*track); // may rebuild the rows: nothing after this touches the row
+        });
         m.addSeparator();
         m.addItem ("Mute", true, track->isMuted (false), [this] { track->setMute (! track->isMuted (false)); refresh(); });
         m.addItem ("Solo", true, track->isSolo (false), [this] { track->setSolo (! track->isSolo (false)); refresh(); });

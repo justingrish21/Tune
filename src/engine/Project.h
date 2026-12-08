@@ -103,6 +103,9 @@ public:
 
     /// Adds a channel playing the given instrument. Returns null and sets error on failure.
     te::AudioTrack* addInstrumentChannel (const juce::PluginDescription&, juce::String& error);
+    /// Copies a channel (instrument with its current state, effects, fader, pan, colour) to
+    /// just below it and selects the copy. Notes aren't copied. Null if the project is full.
+    te::AudioTrack* cloneChannel (te::AudioTrack&);
     void removeChannel (te::AudioTrack&);
     void renameChannel (te::AudioTrack&, const juce::String&);
     void setChannelColour (te::AudioTrack&, juce::Colour);
@@ -345,6 +348,7 @@ private:
     bool shouldIgnore (const juce::ValueTree&) const;
     bool writeTo (const juce::File&);
     te::Plugin::Ptr createPlugin (const juce::PluginDescription&, juce::String& error);
+    juce::String uniqueChannelName (const juce::String& base) const;
     int findVolumePluginIndex (te::AudioTrack&) const;
 
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;

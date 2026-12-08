@@ -62,6 +62,7 @@ MainComponent::MainComponent (Session& s, juce::ApplicationCommandManager& cm, C
    #endif
 
     browser.onFinishedSearching = [this] { grabKeyboardFocus(); };
+    pianoRoll.onFullScreenClicked = [this] { switchPianoRollFullScreen(); };
     keyboard.onStateChanged = [this] { commandManager.commandStatusChanged(); };
 
     commandManager.registerAllCommandsForTarget (this);
@@ -406,6 +407,10 @@ void MainComponent::showPianoRoll()
 
 void MainComponent::togglePane (juce::Component& pane)
 {
+    // Showing or hiding a pane brings the others back first.
+    if (pianoRollFullScreen)
+        switchPianoRollFullScreen();
+
     const bool show = ! workspace.isShown (pane);
     workspace.setShown (pane, show);
 
@@ -415,8 +420,55 @@ void MainComponent::togglePane (juce::Component& pane)
         grabKeyboardFocus();
 }
 
+void MainComponent::switchPianoRollFullScreen()
+{
+    // Detached: its own window fills the screen.
+    if (auto* w = workspace.getWindow (pianoRoll))
+    {
+        w->setFullScreen (! w->isFullScreen());
+        pianoRoll.setFullScreenShown (w->isFullScreen());
+        commandManager.commandStatusChanged();
+        return;
+    }
+
+    auto* window = findParentComponentOfClass<juce::DocumentWindow>();
+    pianoRollFullScreen = ! pianoRollFullScreen;
+
+    if (pianoRollFullScreen)
+    {
+        // Only the piano roll (and the transport, to keep playing): the side panels and the
+        // other editors step aside, and the window fills the screen.
+        stateBeforeFullScreen = { browserShown, inspectorShown, window != nullptr && window->isFullScreen() };
+        workspace.setShown (pianoRoll, true);
+        workspace.setMaximised (&pianoRoll);
+        setBrowserShown (false);
+        setInspectorShown (false);
+
+        if (window != nullptr)
+            window->setFullScreen (true);
+
+        pianoRoll.grabKeyboardFocus();
+    }
+    else
+    {
+        workspace.setMaximised (nullptr);
+        setBrowserShown (stateBeforeFullScreen.browser);
+        setInspectorShown (stateBeforeFullScreen.inspector);
+
+        if (window != nullptr && ! stateBeforeFullScreen.windowFullScreen)
+            window->setFullScreen (false);
+    }
+
+    pianoRoll.setFullScreenShown (pianoRollFullScreen);
+    commandManager.commandStatusChanged();
+}
+
 void MainComponent::toggleDetached (juce::Component& pane)
 {
+    // Leaving full screen first: a detached piano roll has its own window.
+    if (&pane == &pianoRoll && pianoRollFullScreen)
+        switchPianoRollFullScreen();
+
     workspace.setDetached (pane, ! workspace.isDetached (pane));
     commandManager.commandStatusChanged();
 }
@@ -488,11 +540,13 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& ids)
     ids.addArray ({ newProject, openProject, saveProject, saveProjectAs, exportAudio,
                     undo, redo,
                     playStop, toggleLoop, toggleSongMode, toggleMetronome,
-                    commands::addInstrument, deleteChannel, renameChannel, selectNextChannel, selectPreviousChannel,
+                    commands::addInstrument, deleteChannel, cloneChannel, renameChannel, selectNextChannel, selectPreviousChannel,
                     commands::showInstrumentWindow, toggleMute, toggleSolo,
                     newPattern, clonePattern, renamePattern, deletePattern, nextPattern, previousPattern,
                     selectAllNotes, cutNotes, copyNotes, pasteNotes, duplicateNotes, quantizeNotes, deleteNotes,
                     togglePlaylist, toggleChannelRack, togglePianoRoll, detachPlaylist, detachChannelRack, detachPianoRoll,
+                    togglePianoRollFullScreen, pianoRollDraw, pianoRollPaint, pianoRollErase, pianoRollSelect,
+                    pianoRollSlice, toggleGhostNotes,
                     zoomIn, zoomOut,
                     toggleBrowser, toggleInspector, findPlugin, commands::toggleAppearance,
                     commands::showAudioSettings, commands::showPluginManager, scanForPlugins,
@@ -577,6 +631,11 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Delete Channel", "Delete the selected channel", "Channel", 0);
             info.addDefaultKeypress (KP::deleteKey, cmd);
             info.addDefaultKeypress (KP::backspaceKey, cmd);
+            info.setActive (hasChannel);
+            break;
+        case cloneChannel:
+            info.setInfo ("Clone Channel", "Copy the selected channel, with its instrument's settings and its effects", "Channel", 0);
+            info.addDefaultKeypress ('c', alt);
             info.setActive (hasChannel);
             break;
         case renameChannel:
@@ -698,6 +757,29 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.addDefaultKeypress (KP::F7Key, shift);
             info.setTicked (workspace.isDetached (pianoRoll));
             break;
+        case togglePianoRollFullScreen:
+            info.setInfo ("Full Screen Piano Roll", "Make the piano roll fill the screen, or put it back", "View", 0);
+            info.addDefaultKeypress ('f', cmd | shift);
+            info.setTicked (pianoRollFullScreen
+                             || (workspace.getWindow (pianoRoll) != nullptr && workspace.getWindow (pianoRoll)->isFullScreen()));
+            break;
+        case pianoRollDraw:
+        case pianoRollPaint:
+        case pianoRollErase:
+        case pianoRollSelect:
+        case pianoRollSlice:
+        {
+            const auto tool = (ui::PianoRoll::Tool) (id - pianoRollDraw);
+            info.setInfo (ui::PianoRoll::toolName (tool) + " Tool", "Piano roll tool: " + ui::PianoRoll::toolName (tool).toLowerCase(), "Piano Roll", 0);
+            info.addDefaultKeypress ('1' + (id - pianoRollDraw), alt);
+            info.setTicked (pianoRoll.getTool() == tool);
+            break;
+        }
+        case toggleGhostNotes:
+            info.setInfo ("Ghost Notes", "Show the other channels' notes in the piano roll, faded", "Piano Roll", 0);
+            info.addDefaultKeypress ('g', alt);
+            info.setTicked (pianoRoll.areGhostNotesShown());
+            break;
         case toggleChannelRack:
             info.setInfo ("Channel Rack", "Show or hide the channel rack", "View", 0);
             info.addDefaultKeypress (KP::F6Key, 0);
@@ -815,6 +897,17 @@ bool MainComponent::perform (const InvocationInfo& info)
                 p.removeChannel (*t);
             }
             break;
+        case cloneChannel:
+            if (auto* t = p.getSelectedChannel())
+            {
+                p.beginUndoStep();
+
+                if (auto* clone = p.cloneChannel (*t))
+                    flash ("Cloned to " + clone->getName() + ".");
+                else
+                    flash ("This project can't hold any more channels.");
+            }
+            break;
         case renameChannel:         startRenamingSelectedChannel(); break;
         case selectNextChannel:     selectAdjacentChannel (1); break;
         case selectPreviousChannel: selectAdjacentChannel (-1); break;
@@ -850,6 +943,13 @@ bool MainComponent::perform (const InvocationInfo& info)
         case detachPlaylist:        toggleDetached (playlist); break;
         case detachChannelRack:     toggleDetached (channels); break;
         case detachPianoRoll:       toggleDetached (pianoRoll); break;
+        case togglePianoRollFullScreen: switchPianoRollFullScreen(); break;
+        case pianoRollDraw:
+        case pianoRollPaint:
+        case pianoRollErase:
+        case pianoRollSelect:
+        case pianoRollSlice:        pianoRoll.setTool ((ui::PianoRoll::Tool) (info.commandID - pianoRollDraw)); break;
+        case toggleGhostNotes:      pianoRoll.setGhostNotesShown (! pianoRoll.areGhostNotesShown()); break;
         case zoomIn:                if (ed != nullptr) ed->zoom (1.25); break;
         case zoomOut:               if (ed != nullptr) ed->zoom (0.8); break;
 
@@ -942,6 +1042,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (&commandManager, commands::addInstrument);
             m.addCommandItem (&commandManager, commands::showInstrumentWindow);
             m.addSeparator();
+            m.addCommandItem (&commandManager, cloneChannel);
             m.addCommandItem (&commandManager, renameChannel);
             m.addCommandItem (&commandManager, toggleMute);
             m.addCommandItem (&commandManager, toggleSolo);
@@ -971,6 +1072,16 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addCommandItem (&commandManager, detachPlaylist);
             m.addCommandItem (&commandManager, detachChannelRack);
             m.addCommandItem (&commandManager, detachPianoRoll);
+            m.addCommandItem (&commandManager, togglePianoRollFullScreen);
+            m.addSeparator();
+            {
+                juce::PopupMenu tools;
+                for (auto t : { pianoRollDraw, pianoRollPaint, pianoRollErase, pianoRollSelect, pianoRollSlice })
+                    tools.addCommandItem (&commandManager, t);
+                tools.addSeparator();
+                tools.addCommandItem (&commandManager, toggleGhostNotes);
+                m.addSubMenu ("Piano Roll", tools);
+            }
             m.addSeparator();
             m.addCommandItem (&commandManager, zoomIn);
             m.addCommandItem (&commandManager, zoomOut);

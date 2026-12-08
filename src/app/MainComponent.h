@@ -101,6 +101,9 @@ private:
     void showInstrumentWindow();
     void togglePane (juce::Component&);
     void toggleDetached (juce::Component&);
+    void switchPianoRollFullScreen();
+    bool pianoRollFullScreen = false;
+    struct { bool browser = false, inspector = false, windowFullScreen = false; } stateBeforeFullScreen;
     void showExport();
     void updateWindowTitle();
     juce::String describeStateForCrashReport() const;

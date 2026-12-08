@@ -3,6 +3,7 @@
 #include "app/Session.h"
 #include "app/AppActions.h"
 #include "EditorCommands.h"
+#include "ui/controls/IconButton.h"
 
 namespace tune::ui
 {
@@ -16,6 +17,11 @@ namespace tune::ui
     the snap. The keys on the left play the channel; the lane at the bottom sets velocity.
     Commands (select all, cut/copy/paste, duplicate, quantize, delete, zoom) come from the
     main window's Edit and View menus.
+
+    Tools (FL's): draw (the above), paint (drag across to lay down a run of notes), delete
+    (click or drag over notes), select (drag a box; drag a note to move the selection) and
+    slice (drag a line across notes to split them there). Ghost notes show the other
+    channels' notes in the same pattern, faded, to stay in key.
 */
 class PianoRoll  : public juce::Component,
                    public EditorCommands,
@@ -50,6 +56,18 @@ public:
     /// Horizontal zoom around the centre of the view.
     void zoom (double factor) override;
 
+    enum class Tool { draw, paint, erase, select, slice };
+    Tool getTool() const noexcept           { return tool; }
+    void setTool (Tool);
+    static juce::String toolName (Tool);
+
+    bool areGhostNotesShown() const noexcept { return ghostNotes; }
+    void setGhostNotesShown (bool);
+
+    /// The full screen button; the owner decides what full screen means here.
+    std::function<void()> onFullScreenClicked;
+    void setFullScreenShown (bool);
+
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
@@ -70,6 +88,16 @@ private:
     std::unique_ptr<VelocityLane> velocityLane;
     juce::ScrollBar hScroll { false }, vScroll { true };
     juce::ComboBox snapBox;
+    IconButton drawButton { "pencil", {} }, paintButton { "paintbrush", {} }, eraseButton { "eraser", {} },
+               selectButton { "box-select", {} }, sliceButton { "slice", {} };
+    IconButton cutButton { "scissors", "Cut" }, copyButton { "copy", "Copy" }, pasteButton { "clipboard-paste", "Paste" };
+    IconButton ghostButton { "ghost", "Ghost notes: show the other channels' notes in this pattern (Alt+G)" };
+    IconButton fullScreenButton { "maximize-2", "Full screen piano roll (Ctrl+Shift+F)" };
+    juce::Rectangle<int> toolsArea;
+    Tool tool = Tool::draw;
+    bool ghostNotes = true;
+    void updateToolButtons();
+    void sliceNotes (double beat, int lowPitch, int highPitch);
     juce::Rectangle<int> headerArea;
 
     // View: pixels per beat, the beat at the left edge, the scroll offset from the top

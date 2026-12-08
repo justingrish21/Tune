@@ -3,6 +3,9 @@
 #include "engine/PluginScanner.h"
 #include "engine/ProcessUtils.h"
 
+#include <cstdlib>
+#include <iostream>
+
 using namespace tune;
 
 namespace
@@ -11,6 +14,14 @@ namespace
     {
         explicit ScanSetup (int timeoutMs)
         {
+            // The helpers (and the scanner) note what they do here; shown if a check fails.
+           #if JUCE_WINDOWS
+            _putenv_s ("TUNE_SCAN_HELPER_LOG", log.getFullPathName().toRawUTF8());
+           #else
+            setenv ("TUNE_SCAN_HELPER_LOG", log.getFullPathName().toRawUTF8(), 1);
+           #endif
+            log.deleteFile();
+
             auto s = std::make_unique<scanner::Scanner> (timeoutMs, [this] { helperUnavailable = true; });
             scannerPtr = s.get();
             list.setCustomScanner (std::move (s));
@@ -25,8 +36,18 @@ namespace
 
         bool isBlocked (const juce::String& file) const     { return list.getBlacklistedFiles().contains (file); }
 
+        ~ScanSetup()
+        {
+            list.setCustomScanner (nullptr); // ends the helper
+            const auto text = log.loadFileAsString();
+            log.deleteFile();
+
+            std::cout << "Scanner log:\n" << text << std::endl;
+        }
+
         test::TestPluginFormat format;
         juce::KnownPluginList list;
+        juce::File log { juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("tune-scanner-test.log") };
         scanner::Scanner* scannerPtr = nullptr;
         std::atomic<bool> helperUnavailable { false };
     };
