@@ -8,9 +8,9 @@ namespace tune
     Tune's view of the installed plugins: Tracktion's KnownPluginList plus Tune's own
     per-plugin preferences (favourites, disabled) and custom VST3 folders.
 
-    Scanning runs on a background thread. Each plugin file is examined in a child
-    process (Tracktion's out-of-process scanner), so a plugin that crashes while being
-    scanned only kills the helper process; the file is then put on the blocked list.
+    Scanning runs on a background thread. Each plugin file is examined in a helper
+    process (see PluginScanner.h), so a plugin that crashes or hangs while being scanned
+    only takes the helper down; the file is then put on the blocked list.
 */
 class PluginCatalog  : private juce::ChangeListener,
                        private juce::AsyncUpdater

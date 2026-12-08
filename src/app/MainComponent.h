@@ -103,6 +103,7 @@ private:
     void toggleDetached (juce::Component&);
     void showExport();
     void updateWindowTitle();
+    juce::String describeStateForCrashReport() const;
 
     void sessionProjectChanged() override;
     void globalFocusChanged (juce::Component*) override;

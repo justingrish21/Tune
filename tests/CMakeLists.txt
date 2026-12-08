@@ -11,6 +11,9 @@ add_executable(tune_tests
     ComputerKeyboardTests.cpp
     PatternTests.cpp
     PlaylistTests.cpp
+    ScannerTests.cpp
+    CrashLogTests.cpp
+    TestPluginFormat.h
     ${PROJECT_SOURCE_DIR}/src/app/ComputerKeyboard.cpp
     PerformanceTests.cpp)
 

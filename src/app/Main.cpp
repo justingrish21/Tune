@@ -1,49 +1,16 @@
 #include "MainComponent.h"
 #include "PluginWindowKeys.h"
+#include "CrashReporter.h"
+#include "engine/PluginScanner.h"
 #include "ui/design/Theme.h"
 #include "ui/design/TuneLookAndFeel.h"
 #include "ui/panels/PluginWindow.h"
 
-#include <csignal>
-#include <exception>
 
 namespace tune
 {
 namespace
 {
-    /// Where the last crash's stack trace goes (set once the settings folder is known).
-    juce::File crashLogFile;
-
-    void writeCrashLog (const juce::String& what)
-    {
-        // Not async-signal-safe, but the process is going down anyway and a stack trace
-        // is worth the risk.
-        if (crashLogFile != juce::File())
-            crashLogFile.replaceWithText (juce::Time::getCurrentTime().toString (true, true) + "  Tune "
-                                          + JUCE_APPLICATION_VERSION_STRING + "\n" + what + "\n\n"
-                                          + juce::SystemStats::getStackBacktrace());
-    }
-
-    void installCrashLogging (const juce::File& folder)
-    {
-        crashLogFile = folder.getChildFile ("Crash.log");
-        juce::SystemStats::setApplicationCrashHandler ([] (void* info)
-        {
-            juce::String what ("Crashed");
-           #if JUCE_WINDOWS
-            // info is an EXCEPTION_POINTERS*; its first member points at the EXCEPTION_RECORD, whose
-            // first member is the exception code (avoids pulling <windows.h> in here).
-            if (auto** record = static_cast<juce::uint32**> (info); record != nullptr && *record != nullptr)
-                what << ": exception 0x" << juce::String::toHexString ((juce::int64) **record);
-           #else
-            juce::ignoreUnused (info);
-           #endif
-            writeCrashLog (what);
-        });
-        std::signal (SIGABRT, [] (int) { writeCrashLog ("abort() was called"); });
-        std::set_terminate ([] { writeCrashLog ("std::terminate (unhandled exception)"); std::abort(); });
-    }
-
     ui::Accent accentFromName (const juce::String& name)
     {
         for (auto a : ui::Theme::allAccents)
@@ -115,6 +82,11 @@ public:
 
     /// Performs the command a shortcut key is mapped to, as if it had been pressed in this
     /// window (used for keys pressed while a plugin window is in front).
+    bool hasShortcut (const juce::KeyPress& key) const
+    {
+        return commandManager.getKeyMappings()->findCommandForKeyPress (key) != 0;
+    }
+
     bool performShortcut (const juce::KeyPress& key)
     {
         const auto id = commandManager.getKeyMappings()->findCommandForKeyPress (key);
@@ -163,8 +135,8 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
-        if (te::PluginManager::startChildProcessPluginScan (commandLine))
-            return; // this process is a plugin scanner; it quits itself when done
+        if (scanner::startHelperIfRequested (commandLine))
+            return; // this process is a plugin scanner helper; Tune ends it
 
         lookAndFeel = std::make_unique<ui::TuneLookAndFeel>();
         juce::LookAndFeel::setDefaultLookAndFeel (lookAndFeel.get());
@@ -174,7 +146,8 @@ public:
         uiBehaviour = behaviour.get();
         options.uiBehaviour = std::move (behaviour);
         engine = std::make_unique<TuneEngine> (std::move (options));
-        installCrashLogging (engine->getSettingsFolder());
+        auto lastCrash = crash::takeReportFromLastSession (engine->getSettingsFolder());
+        crash::install (engine->getSettingsFolder(), JUCE_APPLICATION_VERSION_STRING);
 
         auto& settings = engine->getSettings();
         ui::Theme::get().setAccent (accentFromName (settings.getValue ("tune.accent", "blue")));
@@ -190,7 +163,17 @@ public:
         mainWindow = std::make_unique<MainWindow> (*session, *commandManager, *keyboard);
 
         // Plugin windows: the typing keyboard still plays, and shortcuts still work.
-        uiBehaviour->onUnusedKey = [this] (const juce::KeyPress& key) { return mainWindow->performShortcut (key); };
+        // The command runs after the key event has finished: it may delete the plugin (Undo,
+        // Delete Channel, New Project) whose window is still delivering this key.
+        uiBehaviour->onUnusedKey = [this] (const juce::KeyPress& key)
+        {
+            if (mainWindow == nullptr || ! mainWindow->hasShortcut (key))
+                return false;
+
+            juce::Component::SafePointer<MainWindow> window (mainWindow.get());
+            juce::MessageManager::callAsync ([window, key] { if (window != nullptr) window->performShortcut (key); });
+            return true;
+        };
         uiBehaviour->onActiveWindowChanged = [this] (bool isActive)
         {
             if (! isActive)
@@ -202,7 +185,11 @@ public:
             [this] (juce::juce_wchar key, bool isDown) { return keyboard->handleKeyFromPluginWindow (key, isDown); },
             [] (juce::Component& window) { return ui::TuneUIBehaviour::isPluginWindow (window); });
 
-        session->start (fileFromCommandLine (commandLine));
+        // After a crash, show the report first; the recovery prompt (if any) follows.
+        if (lastCrash.has_value())
+            crash::showReport (*lastCrash, [this, file = fileFromCommandLine (commandLine)] { if (session != nullptr) session->start (file); });
+        else
+            session->start (fileFromCommandLine (commandLine));
     }
 
     void shutdown() override
@@ -224,6 +211,8 @@ public:
 
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
         lookAndFeel.reset();
+
+        crash::markCleanExit();
     }
 
     void systemRequestedQuit() override

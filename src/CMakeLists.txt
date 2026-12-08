@@ -6,6 +6,9 @@ add_library(tune_core STATIC
     engine/Music.h
     engine/TuneEngine.h         engine/TuneEngine.cpp
     engine/PluginCatalog.h      engine/PluginCatalog.cpp
+    engine/PluginScanner.h      engine/PluginScanner.cpp
+    engine/ProcessUtils.h       engine/ProcessUtils.cpp
+    engine/CrashLog.h           engine/CrashLog.cpp
     engine/Project.h            engine/Project.cpp
     engine/ProjectIDs.h         engine/ProjectPatterns.cpp engine/ProjectPlaylist.cpp
     engine/Autosave.h           engine/Autosave.cpp

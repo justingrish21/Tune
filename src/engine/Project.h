@@ -353,6 +353,7 @@ private:
     void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override;
     void handleAsyncUpdate() override;
 
+    JUCE_DECLARE_WEAK_REFERENCEABLE (Project)
     JUCE_DECLARE_NON_COPYABLE (Project)
 };
 

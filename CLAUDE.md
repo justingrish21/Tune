@@ -32,9 +32,10 @@ cmake/                  Dependencies.cmake (ASIO SDK, Catch2), TuneDeps.cmake (t
 external/tracktion_engine   pinned submodule (develop, includes JUCE as its own submodule)
 resources/fonts, icons  Inter (OFL) and Lucide (ISC) - embedded as TuneBinaryData
 src/engine/             tune_core: no UI. TuneEngine, Project (+ ProjectPatterns, ProjectPlaylist, ProjectIDs), PluginCatalog,
-                        Autosave, LiveInput, Music.h
+                        PluginScanner (out-of-process scan helper), ProcessUtils, CrashLog, Autosave, LiveInput,
+                        Music.h
 src/app/                Main, Session (open/save/recovery), MainComponent (commands, menus), ComputerKeyboard,
-                        PluginWindowKeys
+                        PluginWindowKeys, CrashReporter ("Tune quit unexpectedly" window)
 src/ui/design/          Theme (palette, metrics), Fonts, Icons, TuneLookAndFeel
 src/ui/controls/        IconButton, ValueField, Knob, Fader, LevelMeter, ReadoutBubble, SearchField
 src/ui/shell/           TransportBar, PatternSelector, StatusBar, Workspace (the panes, detachable), Playlist,
@@ -173,6 +174,24 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
   (a gap longer than about 2 blocks + 100 ms, or while a rebuilt graph takes over). A lost
   note-off hangs a note, so `LiveInput` repeats each note-off 250 ms and 1 s later; pressing
   the key again cancels the repeats.
+- Plugin scanning (`PluginScanner`) replaces Tracktion's scanner: each VST3/AU file is described
+  in a helper process (Tune itself, `--TunePluginScan:`), which Tune hard-kills by PID when done
+  (JUCE's worker only notices "connection lost" on its message thread, which a hung plugin
+  blocks, and Tracktion's helper ran `exit()`, letting plugin static destructors crash). The
+  helper `_Exit`s on crash signals (SIGTRAP included) and when Tune's PID disappears. A file
+  gets `perFileTimeoutMs` (120 s); hangs and crashes (twice) put it on the blocked list. The
+  tests run `tune_tests` itself as the helper with a fake `TuneTest` format.
+- Crash logs (`CrashLog`): a `Running` file marks a live session. The Mac handler is
+  `sigaction` + async-signal-safe writes from prepared buffers, then re-raises so macOS writes
+  its .ips too (JUCE's handler SIGKILLs, which suppresses the .ips, and allocates). The next
+  launch archives Crash.log + the newest `Tune*.ips` to `Crash Reports/` and shows it.
+  `CrashLogTests` crashes a child `tune_tests` to check the log.
+- Shortcuts typed in a plugin window run via `callAsync`: the command may delete that plugin
+  (Undo, Delete Channel, New) while its window is still delivering the key. Popup menus are
+  attached to their component (`withTargetComponent`) so they close when it's deleted, and
+  async callbacks look tracks/plugins up again by ID through a `WeakReference<Project>`
+  rather than holding a `Ptr` that could outlive its Edit.
+- `LiveInput::routeTo` restarts the playback graph only when the route actually changed.
 - Audio threads: the device's own callback thread is real-time already. Tracktion's worker
   threads (they run plugins in parallel) join the device's audio workgroup
   (`EditPlaybackContext::enableAudioWorkgroup`, set in `TuneEngine`) and are real-time via

@@ -44,7 +44,14 @@ juce::PopupMenu PatternSelector::makeColourMenu (Project& p)
         juce::PopupMenu::Item item;
         item.text = "     ";
         item.isTicked = p.getPatternColour (id) == col;
-        item.action = [&p, id, col] { p.beginUndoStep(); p.setPatternColour (id, col); };
+        item.action = [proj = juce::WeakReference<Project> (&p), id, col]
+        {
+            if (proj != nullptr) // the Mac menu bar runs this later; the project may be gone
+            {
+                proj->beginUndoStep();
+                proj->setPatternColour (id, col);
+            }
+        };
 
         auto swatch = std::make_unique<juce::DrawablePath>();
         juce::Path path;

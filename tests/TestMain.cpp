@@ -1,5 +1,12 @@
 #include <catch2/catch_session.hpp>
 #include "TestHelpers.h"
+#include "TestPluginFormat.h"
+#include "engine/PluginScanner.h"
+
+namespace tune::test
+{
+[[noreturn]] void crashOnPurpose (const juce::File& folder); // CrashLogTests.cpp
+}
 
 namespace tune::test
 {
@@ -15,6 +22,19 @@ TuneEngine& engine()
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
+
+    // The crash log test starts this executable to crash it.
+    for (int i = 1; i < argc; ++i)
+        if (juce::String (argv[i]).startsWith ("--tune-crash-test="))
+            tune::test::crashOnPurpose (juce::File (juce::String (argv[i]).fromFirstOccurrenceOf ("=", false, false)));
+
+    // The scanner tests start this executable as their plugin scanner helper.
+    if (tune::scanner::startHelperIfRequested (juce::StringArray (argv + 1, argc - 1).joinIntoString (" "),
+                                               [] (auto& formats) { formats.addFormat (std::make_unique<tune::test::TestPluginFormat>()); }))
+    {
+        juce::MessageManager::getInstance()->runDispatchLoop();
+        return 0;
+    }
 
     tune::test::TempFolder settings;
 

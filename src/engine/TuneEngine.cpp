@@ -1,5 +1,6 @@
 #include "TuneEngine.h"
 #include "PluginCatalog.h"
+#include "PluginScanner.h"
 
 namespace tune
 {
@@ -76,12 +77,17 @@ TuneEngine::TuneEngine (Options options)
     // any playback context exists. No effect on Windows.
     te::EditPlaybackContext::enableAudioWorkgroup (true);
 
+    const bool scanOutOfProcess = options.scanPluginsOutOfProcess;
     auto b = std::make_unique<Behaviour> (options.initialiseDevices, options.scanPluginsOutOfProcess);
     behaviour = b.get();
 
     engine = std::make_unique<te::Engine> (std::make_unique<TunePropertyStorage> (settingsFolder),
                                            std::move (options.uiBehaviour),
                                            std::move (b));
+
+    // Tune's own out-of-process scanner (timeouts, quiet helper exit) instead of Tracktion's.
+    if (scanOutOfProcess)
+        scanner::install (*engine);
 
     pluginCatalog = std::make_unique<PluginCatalog> (*engine, getSettings(),
                                                      settingsFolder.getChildFile ("PluginScanInProgress.txt"));

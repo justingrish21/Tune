@@ -164,8 +164,13 @@ private:
 
     void open()
     {
-        if (! TuneUIBehaviour::showEditor (*plugin))
-            owner.actions.flash (plugin->getName() + " can't open a window because it didn't load.");
+        // A plugin building its editor can run its own event loop (an authorisation dialog),
+        // during which this slot may be rebuilt away: use nothing of it afterwards.
+        te::Plugin::Ptr p = plugin;
+        auto& appActions = owner.actions;
+
+        if (! TuneUIBehaviour::showEditor (*p))
+            appActions.flash (p->getName() + " can't open a window because it didn't load.");
     }
 
     void toggleBypass()
@@ -178,18 +183,22 @@ private:
     void remove()
     {
         juce::Component::SafePointer<Inspector> safe (&owner);
-        te::Plugin::Ptr p = plugin;
+        juce::WeakReference<Project> proj (&project());
+        const auto id = plugin->itemID;
 
-        // Removing rebuilds the slots, including this one, so finish this click first.
-        juce::MessageManager::callAsync ([safe, p]
+        // Removing rebuilds the slots, including this one, so finish this click first. Found
+        // again by ID: holding the plugin could outlive its project.
+        juce::MessageManager::callAsync ([safe, proj, id]
         {
-            if (safe == nullptr)
+            if (safe == nullptr || proj == nullptr)
                 return;
 
-            TuneUIBehaviour::closeEditor (*p);
-            auto& proj = safe->session.project();
-            proj.beginUndoStep();
-            proj.removePlugin (*p);
+            if (auto p = te::findPluginForID (proj->getEdit(), id))
+            {
+                TuneUIBehaviour::closeEditor (*p);
+                proj->beginUndoStep();
+                proj->removePlugin (*p);
+            }
         });
     }
 
@@ -224,7 +233,7 @@ private:
             m.addItem ("Remove", [this] { remove(); });
         }
 
-        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition()); // closes if this goes away
     }
 };
 
@@ -387,18 +396,22 @@ void Inspector::dropSlot (Slot& slot, int y)
 
     if (to != from)
     {
-        auto t = track;
+        juce::WeakReference<Project> proj (&session.project());
+        const auto id = track->itemID;
         juce::Component::SafePointer<Inspector> safe (this);
 
-        // Moving rebuilds the slots, including the one being dragged.
-        juce::MessageManager::callAsync ([safe, t, from, to]
+        // Moving rebuilds the slots, including the one being dragged. Found again by ID:
+        // holding the track could outlive its project.
+        juce::MessageManager::callAsync ([safe, proj, id, from, to]
         {
-            if (safe == nullptr)
+            if (safe == nullptr || proj == nullptr)
                 return;
 
-            auto& p = safe->session.project();
-            p.beginUndoStep();
-            p.moveEffect (*t, from, to);
+            if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (proj->getEdit(), id)))
+            {
+                proj->beginUndoStep();
+                proj->moveEffect (*t, from, to);
+            }
         });
     }
 }

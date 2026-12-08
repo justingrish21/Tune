@@ -41,6 +41,7 @@ public:
 private:
     TuneEngine& engine;
     std::array<bool, 128> notesDown {};
+    const te::Edit* lastEdit = nullptr; // the edit last routed to (only compared, never used)
 
     struct Repeat { int note; double dueMs; };
     std::vector<Repeat> repeats;

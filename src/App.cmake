@@ -28,6 +28,7 @@ target_sources(Tune PRIVATE
     app/CommandIDs.h
     app/AppActions.h
     app/Session.h                   app/Session.cpp
+    app/CrashReporter.h             app/CrashReporter.cpp
     app/MainComponent.h             app/MainComponent.cpp
     app/ComputerKeyboard.h          app/ComputerKeyboard.cpp
     app/PluginWindowKeys.h

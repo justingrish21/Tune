@@ -16,7 +16,10 @@ void LiveInput::routeTo (Project* project, te::AudioTrack* track)
     allNotesOff();
 
     if (project == nullptr)
+    {
+        lastEdit = nullptr;
         return;
+    }
 
     auto& edit = project->getEdit();
     edit.getTransport().ensureContextAllocated();
@@ -27,9 +30,16 @@ void LiveInput::routeTo (Project* project, te::AudioTrack* track)
     // Tracktion recreates its MIDI devices whenever it rescans them, and a recreated virtual
     // device can come back in "automatic" monitoring (audible only while armed), so the keys
     // reach the track but make no sound. Live play needs "on"; this is a no-op when it already is.
+    bool changed = false;
+
     for (auto* device : { keyboard, hardware })
-        if (device != nullptr)
+    {
+        if (device != nullptr && device->getMonitorMode() != te::InputDevice::MonitorMode::on)
+        {
             device->setMonitorMode (te::InputDevice::MonitorMode::on);
+            changed = true;
+        }
+    }
 
     for (auto* instance : edit.getAllInputDevices())
     {
@@ -40,15 +50,26 @@ void LiveInput::routeTo (Project* project, te::AudioTrack* track)
 
         for (auto target : instance->getTargets())
             if (track == nullptr || target != track->itemID)
+            {
                 [[maybe_unused]] auto r = instance->removeTarget (target, nullptr);
+                changed = true;
+            }
 
         if (track != nullptr && ! instance->getTargets().contains (track->itemID))
+        {
             [[maybe_unused]] auto r = instance->setTarget (track->itemID, false, nullptr);
+            changed = true;
+        }
     }
 
     // Rebuild the playback graph so it includes the new live-input route (as Tracktion's
     // MIDI recording demo does); without this, keys can reach a channel that isn't listening.
-    edit.restartPlayback();
+    // Only when the route changed: rebuilding with big plugins loaded is costly, and this runs
+    // on every structure change (mute, rename, selecting the same channel again).
+    if (changed || &edit != lastEdit)
+        edit.restartPlayback();
+
+    lastEdit = &edit;
 }
 
 void LiveInput::send (const juce::MidiMessage& m)

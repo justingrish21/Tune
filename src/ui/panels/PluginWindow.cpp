@@ -1,4 +1,5 @@
 #include "PluginWindow.h"
+#include "app/CrashReporter.h"
 
 namespace tune::ui
 {
@@ -145,6 +146,8 @@ std::unique_ptr<juce::Component> TuneUIBehaviour::createPluginWindow (te::Plugin
     if (auto* external = dynamic_cast<te::ExternalPlugin*> (&plugin))
         if (external->getAudioPluginInstance() == nullptr)
             return {};
+
+    crash::noteAction ("Opening the window of " + plugin.getName());
 
     std::unique_ptr<PluginWindow> w;
 

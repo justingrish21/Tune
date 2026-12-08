@@ -67,6 +67,10 @@ public:
         if (now != on || perBeat != stepsPerBeat || perBar != stepsPerBar || colour != track->getColour()
              || stepsOnly != showSteps || notesNow != mini || beats != lengthBeats)
         {
+            // A drag that started on a longer pattern must not carry its old step over.
+            if (now.size() != on.size())
+                lastStep = -1;
+
             on = std::move (now);
             mini = std::move (notesNow);
             showSteps = stepsOnly;
@@ -255,7 +259,7 @@ private:
 
     void set (int step)
     {
-        if (on[(size_t) step] == paintValue)
+        if (! juce::isPositiveAndBelow (step, (int) on.size()) || on[(size_t) step] == paintValue)
             return;
 
         on[(size_t) step] = paintValue;  // show it now; the project confirms on its next notification
@@ -395,9 +399,15 @@ public:
 
     void openInstrument()
     {
-        if (auto* instrument = project().getInstrument (*track))
+        // Building the editor can run the plugin's own event loop, during which this row may be
+        // rebuilt away: use nothing of it afterwards.
+        if (te::Plugin::Ptr instrument = project().getInstrument (*track))
+        {
+            auto& appActions = owner.actions;
+
             if (! TuneUIBehaviour::showEditor (*instrument))
-                owner.actions.flash (instrument->getName() + " has no window to show.");
+                appActions.flash (instrument->getName() + " has no window to show.");
+        }
     }
 
     void paint (juce::Graphics& g) override
@@ -525,24 +535,24 @@ private:
         m.addItem ("Delete Channel", [this]
         {
             juce::Component::SafePointer<ChannelList> list (&owner);
-            te::AudioTrack::Ptr t = track;
+            juce::WeakReference<Project> proj (&project());
+            const auto id = track->itemID;
             // Deleting rebuilds the rows (including this one), so do it after the menu has gone.
-            juce::MessageManager::callAsync ([list, t]
+            // Found again by ID: holding the track could outlive its project.
+            juce::MessageManager::callAsync ([list, proj, id]
             {
-                if (list == nullptr)
+                if (list == nullptr || proj == nullptr)
                     return;
 
-                auto& p = list->session.project();
-
-                if (p.getChannels().contains (t.get()))
+                if (auto* t = dynamic_cast<te::AudioTrack*> (te::findTrackForID (proj->getEdit(), id)))
                 {
-                    p.beginUndoStep();
-                    p.removeChannel (*t);
+                    proj->beginUndoStep();
+                    proj->removeChannel (*t);
                 }
             });
         });
 
-        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition()); // closes if this goes away
     }
 };
 

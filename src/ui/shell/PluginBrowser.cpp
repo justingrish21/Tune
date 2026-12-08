@@ -369,7 +369,7 @@ void PluginBrowser::listBoxItemClicked (int row, const juce::MouseEvent& e)
                    [this, id] { catalog.setFavourite (id, ! catalog.isFavourite (id)); });
         m.addSeparator();
         m.addItem ("Turn Off (hide from browser)", [this, id] { catalog.setDisabled (id, true); });
-        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition()); // closes if this goes away
     }
 }
 

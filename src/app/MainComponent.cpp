@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "CommandIDs.h"
+#include "CrashReporter.h"
 #include "engine/Music.h"
 #include "ui/design/Theme.h"
 #include "ui/panels/AudioSettings.h"
@@ -69,6 +70,8 @@ MainComponent::MainComponent (Session& s, juce::ApplicationCommandManager& cm, C
 
     session.addListener (this);
     startTimerHz (4);
+
+    crash::setStateProvider ([this] { return describeStateForCrashReport(); });
     juce::Desktop::getInstance().addFocusChangeListener (this);
 
     // Detached editors reopen once the main window is up.
@@ -84,8 +87,36 @@ MainComponent::MainComponent (Session& s, juce::ApplicationCommandManager& cm, C
     }
 }
 
+juce::String MainComponent::describeStateForCrashReport() const
+{
+    auto& p = session.project();
+    juce::String s;
+    s << "  Project: " << p.getName() << (p.getFile() != juce::File() ? " (" + p.getFile().getFileName() + ")" : juce::String())
+      << "\n  " << (p.isPlaying() ? "Playing" : "Stopped") << ", "
+      << (p.getPlayMode() == Project::PlayMode::song ? "song mode" : "pattern mode")
+      << ", pattern " << p.getCurrentPattern() << " \"" << p.getPatternName (p.getCurrentPattern()) << "\"\n";
+
+    for (auto* ch : p.getChannels())
+    {
+        s << "  Channel \"" << ch->getName() << "\": ";
+
+        if (auto* inst = p.getInstrument (*ch))
+            s << inst->getName() << " (" << inst->getVendor() << ")";
+        else
+            s << "(no instrument)";
+
+        for (auto* fx : p.getEffects (*ch))
+            s << ", " << fx->getName();
+
+        s << "\n";
+    }
+
+    return s;
+}
+
 MainComponent::~MainComponent()
 {
+    crash::setStateProvider (nullptr);
     juce::Desktop::getInstance().removeFocusChangeListener (this);
     exportWindow.reset();
     session.removeListener (this);
@@ -746,6 +777,8 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
 
 bool MainComponent::perform (const InvocationInfo& info)
 {
+    crash::noteAction (commandManager.getNameOfCommand (info.commandID));
+
     using namespace commands;
     auto& p = session.project();
     auto* ed = editor();
