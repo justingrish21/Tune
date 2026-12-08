@@ -1,4 +1,5 @@
 #include "Project.h"
+#include "SamplerPlugin.h"
 #include "ProjectIDs.h"
 #include "TuneEngine.h"
 #include "PluginCatalog.h"
@@ -387,6 +388,74 @@ te::AudioTrack* Project::addInstrumentChannel (const juce::PluginDescription& de
 
     setSelectedChannel (track.get());
     return track.get();
+}
+
+te::AudioTrack* Project::addSamplerChannel (const juce::File& sample, juce::String& error)
+{
+    auto plugin = edit->getPluginCache().createNewPlugin (SamplerPlugin::xmlTypeName, {});
+    auto* sampler = dynamic_cast<SamplerPlugin*> (plugin.get());
+
+    if (sampler == nullptr)
+    {
+        error = "Couldn't create a sampler.";
+        return nullptr;
+    }
+
+    if (! sampler->setSampleFile (sample, error))
+        return nullptr;
+
+    auto existing = getChannels();
+    auto track = edit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr);
+
+    if (track == nullptr)
+    {
+        error = "This project can't hold any more channels.";
+        return nullptr;
+    }
+
+    track->setName (uniqueChannelName (sample.getFileNameWithoutExtension()));
+    track->setColour (channelColours[existing.size() % juce::numElementsInArray (channelColours)]);
+    track->pluginList.insertPlugin (plugin, 0, nullptr);
+
+    setSelectedChannel (track.get());
+    return track.get();
+}
+
+bool Project::setChannelSample (te::AudioTrack& track, const juce::File& sample, juce::String& error)
+{
+    // A sampler channel just loads the file; any other channel swaps its instrument for a
+    // sampler (effects, fader and notes stay), as dropping a sample on a channel does in FL.
+    if (auto* sampler = dynamic_cast<SamplerPlugin*> (getInstrument (track)))
+    {
+        if (! sampler->setSampleFile (sample, error))
+            return false;
+    }
+    else
+    {
+        auto plugin = edit->getPluginCache().createNewPlugin (SamplerPlugin::xmlTypeName, {});
+        auto* newSampler = dynamic_cast<SamplerPlugin*> (plugin.get());
+
+        if (newSampler == nullptr)
+        {
+            error = "Couldn't create a sampler.";
+            return false;
+        }
+
+        if (! newSampler->setSampleFile (sample, error))
+            return false;
+
+        if (auto* old = getInstrument (track))
+        {
+            if (old->windowState != nullptr)
+                old->windowState->closeWindowExplicitly(); // its window goes with it
+            old->deleteFromParent();
+        }
+
+        track.pluginList.insertPlugin (plugin, 0, nullptr);
+    }
+
+    track.setName (uniqueChannelName (sample.getFileNameWithoutExtension()));
+    return true;
 }
 
 juce::String Project::uniqueChannelName (const juce::String& base) const

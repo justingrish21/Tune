@@ -6,6 +6,7 @@ add_executable(tune_tests
     ProjectTests.cpp
     AutosaveTests.cpp
     ChannelTests.cpp
+    SamplerTests.cpp
     ExternalPluginTests.cpp
     LiveInputTests.cpp
     ComputerKeyboardTests.cpp

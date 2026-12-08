@@ -31,6 +31,8 @@ target_compile_definitions(tune_deps
         JUCE_MODAL_LOOPS_PERMITTED=1
         JUCE_STRICT_REFCOUNTEDPOINTER=1
         JUCE_PLUGINHOST_VST3=1
+        # Time-stretching (tempo-matched previews, audio clips): Signalsmith Stretch, MIT.
+        TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1
         JUCE_PLUGINHOST_AU=$<BOOL:${APPLE}>
         JUCE_PLUGINHOST_LADSPA=0
         JUCE_PLUGINHOST_LV2=0

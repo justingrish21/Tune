@@ -56,6 +56,8 @@ public:
     // AppActions
     void addInstrument (const juce::PluginDescription&) override;
     void addEffect (const juce::PluginDescription&) override;
+    void addSamplerChannel (const juce::File&) override;
+    void setChannelSample (te::EditItemID, const juce::File&) override;
     void showAddInstrumentMenu (juce::Component* target) override;
     void showAddEffectMenu (juce::Component* target) override;
     void showPluginManager() override;

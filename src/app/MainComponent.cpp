@@ -8,6 +8,7 @@
 #include "ui/panels/PluginWindow.h"
 #include "ui/panels/ExportPanel.h"
 #include "ui/panels/AboutPanel.h"
+#include "ui/panels/SamplerEditor.h"
 
 namespace tune
 {
@@ -64,6 +65,13 @@ MainComponent::MainComponent (Session& s, juce::ApplicationCommandManager& cm, C
 
     browser.onFinishedSearching = [this] { grabKeyboardFocus(); };
     pianoRoll.onFullScreenClicked = [this] { switchPianoRollFullScreen(); };
+
+    // The sampler's window loads files through the project (so the channel is renamed too).
+    SamplerPlugin::editorFactory = [this] (SamplerPlugin& s) -> std::unique_ptr<te::Plugin::EditorComponent>
+    {
+        const auto trackID = s.getOwnerTrack() != nullptr ? s.getOwnerTrack()->itemID : te::EditItemID();
+        return std::make_unique<ui::SamplerEditor> (s, [this, trackID] (const juce::File& f) { setChannelSample (trackID, f); });
+    };
     keyboard.onStateChanged = [this] { commandManager.commandStatusChanged(); };
 
     commandManager.registerAllCommandsForTarget (this);
@@ -119,6 +127,7 @@ juce::String MainComponent::describeStateForCrashReport() const
 MainComponent::~MainComponent()
 {
     crash::setStateProvider (nullptr);
+    SamplerPlugin::editorFactory = nullptr;
     juce::Desktop::getInstance().removeFocusChangeListener (this);
     exportWindow.reset();
     session.removeListener (this);
@@ -279,6 +288,30 @@ void MainComponent::showInstrumentWindow()
         if (auto* instrument = p.getInstrument (*track))
             if (! ui::TuneUIBehaviour::showEditor (*instrument))
                 flash (instrument->getName() + " didn't load, so it has no window.");
+}
+
+void MainComponent::addSamplerChannel (const juce::File& file)
+{
+    auto& p = session.project();
+    p.beginUndoStep();
+    juce::String error;
+
+    if (p.addSamplerChannel (file, error) == nullptr)
+        flash (error);
+}
+
+void MainComponent::setChannelSample (te::EditItemID trackID, const juce::File& file)
+{
+    auto& p = session.project();
+
+    if (auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (p.getEdit(), trackID)))
+    {
+        p.beginUndoStep();
+        juce::String error;
+
+        if (! p.setChannelSample (*track, file, error))
+            flash (error);
+    }
 }
 
 void MainComponent::showAbout()

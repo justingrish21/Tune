@@ -16,6 +16,10 @@ struct AppActions
     virtual void addInstrument (const juce::PluginDescription&) = 0;
     /// Appends an effect to the selected channel.
     virtual void addEffect (const juce::PluginDescription&) = 0;
+    /// New channel playing an audio file in Tune's sampler.
+    virtual void addSamplerChannel (const juce::File&) = 0;
+    /// Makes a channel play an audio file (see Project::setChannelSample).
+    virtual void setChannelSample (te::EditItemID channel, const juce::File&) = 0;
 
     /// Menus of installed instruments / effects, shown under the given component.
     virtual void showAddInstrumentMenu (juce::Component* target) = 0;

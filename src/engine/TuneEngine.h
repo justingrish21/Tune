@@ -5,6 +5,8 @@
 namespace tune
 {
 class PluginCatalog;
+class SamplePreview;
+class SampleLibrary;
 
 /**
     Owns the Tracktion Engine instance and Tune's engine-wide services.
@@ -35,6 +37,9 @@ public:
 
     te::Engine& get() noexcept                  { return *engine; }
     PluginCatalog& getPluginCatalog() noexcept  { return *pluginCatalog; }
+    /// Auditions files from the sample browser.
+    SamplePreview& getSamplePreview() noexcept  { return *samplePreview; }
+    SampleLibrary& getSampleLibrary() noexcept  { return *sampleLibrary; }
 
     /// Tune's own preferences live in the same file as Tracktion's settings, under "tune." keys.
     juce::PropertiesFile& getSettings();
@@ -60,6 +65,8 @@ private:
     Behaviour* behaviour = nullptr; // owned by the engine
     std::unique_ptr<te::Engine> engine;
     std::unique_ptr<PluginCatalog> pluginCatalog;
+    std::unique_ptr<SamplePreview> samplePreview;
+    std::unique_ptr<SampleLibrary> sampleLibrary;
 
     void setUpMidiDevices();
     void applyFirstRunAudioDefaults();

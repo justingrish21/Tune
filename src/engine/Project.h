@@ -106,6 +106,11 @@ public:
     /// Copies a channel (instrument with its current state, effects, fader, pan, colour) to
     /// just below it and selects the copy. Notes aren't copied. Null if the project is full.
     te::AudioTrack* cloneChannel (te::AudioTrack&);
+    /// Adds a channel playing an audio file in Tune's sampler, named after the file.
+    te::AudioTrack* addSamplerChannel (const juce::File&, juce::String& error);
+    /// Makes a channel play an audio file: a sampler channel loads it, any other channel
+    /// swaps its instrument for a sampler (keeping its effects and notes). Undoable.
+    bool setChannelSample (te::AudioTrack&, const juce::File&, juce::String& error);
     void removeChannel (te::AudioTrack&);
     void renameChannel (te::AudioTrack&, const juce::String&);
     void setChannelColour (te::AudioTrack&, juce::Colour);

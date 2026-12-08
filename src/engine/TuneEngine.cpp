@@ -1,6 +1,9 @@
 #include "TuneEngine.h"
 #include "PluginCatalog.h"
 #include "PluginScanner.h"
+#include "SamplerPlugin.h"
+#include "SamplePreview.h"
+#include "SampleLibrary.h"
 
 namespace tune
 {
@@ -85,6 +88,9 @@ TuneEngine::TuneEngine (Options options)
                                            std::move (options.uiBehaviour),
                                            std::move (b));
 
+    // Tune's own instruments.
+    engine->getPluginManager().createBuiltInType<SamplerPlugin>();
+
     // Tune's own out-of-process scanner (timeouts, quiet helper exit) instead of Tracktion's.
     if (scanOutOfProcess)
         scanner::install (*engine);
@@ -92,6 +98,8 @@ TuneEngine::TuneEngine (Options options)
     pluginCatalog = std::make_unique<PluginCatalog> (*engine, getSettings(),
                                                      settingsFolder.getChildFile ("PluginScanInProgress.txt"));
     behaviour->catalog = pluginCatalog.get();
+    samplePreview = std::make_unique<SamplePreview> (*engine);
+    sampleLibrary = std::make_unique<SampleLibrary> (getSettings());
 
     if (options.initialiseDevices)
     {
@@ -141,6 +149,8 @@ TuneEngine::~TuneEngine()
     if (engine != nullptr)
         engine->getDeviceManager().deviceManager.removeChangeListener (this);
 
+    sampleLibrary.reset();
+    samplePreview.reset();
     behaviour->catalog = nullptr;
     pluginCatalog.reset();
     engine.reset();

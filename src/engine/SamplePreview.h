@@ -1,0 +1,41 @@
+#pragma once
+
+#include "TracktionIncludes.h"
+
+namespace tune
+{
+/**
+    Plays an audio file once, for auditioning in the sample browser. Loops with tempo
+    information (Acid or Apple Loop metadata) are stretched to the project's tempo.
+
+    Runs in a small Edit of its own, alongside the project, so it plays whether or not the
+    project is playing. One file at a time: playing another replaces it.
+*/
+class SamplePreview  : private juce::Timer
+{
+public:
+    explicit SamplePreview (te::Engine&);
+    ~SamplePreview() override;
+
+    /// Plays a file from the start; matchTempoOf (the project) sets the tempo for loops.
+    void play (const juce::File&, const te::Edit* matchTempoOf);
+    void stop();
+
+    bool isPlaying() const;
+    juce::File getFile() const          { return isPlaying() ? file : juce::File(); }
+
+    /// Called when playback starts or stops (on the message thread).
+    std::function<void()> onStateChanged;
+
+private:
+    te::Engine& engine;
+    std::unique_ptr<te::Edit> edit;
+    juce::File file;
+    double length = 0.0;
+
+    void timerCallback() override;
+
+    JUCE_DECLARE_NON_COPYABLE (SamplePreview)
+};
+
+} // namespace tune

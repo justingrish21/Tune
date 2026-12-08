@@ -64,6 +64,7 @@ target_sources(Tune PRIVATE
     ui/panels/PluginWindow.h        ui/panels/PluginWindow.cpp
     ui/panels/PanelWindow.h         ui/panels/PanelWindow.cpp
     ui/panels/AboutPanel.h          ui/panels/AboutPanel.cpp
+    ui/panels/SamplerEditor.h       ui/panels/SamplerEditor.cpp
     ui/panels/ExportPanel.h         ui/panels/ExportPanel.cpp)
 
 # Catching keys before plugin editors get them is platform code.

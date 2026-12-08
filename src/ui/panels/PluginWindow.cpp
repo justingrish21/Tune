@@ -1,5 +1,6 @@
 #include "PluginWindow.h"
 #include "app/CrashReporter.h"
+#include "engine/SamplerPlugin.h"
 
 namespace tune::ui
 {
@@ -205,7 +206,8 @@ bool TuneUIBehaviour::hasEditor (te::Plugin& p)
     if (auto* external = dynamic_cast<te::ExternalPlugin*> (&p))
         return external->getAudioPluginInstance() != nullptr;
 
-    return false; // Tune only offers third-party plugins; built-in ones have no editor here
+    // Tune's own sampler has a window; Tracktion's built-in plugins aren't offered here.
+    return dynamic_cast<SamplerPlugin*> (&p) != nullptr;
 }
 
 bool TuneUIBehaviour::showEditor (te::Plugin& p)
