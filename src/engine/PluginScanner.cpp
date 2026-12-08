@@ -175,10 +175,6 @@ bool startHelperIfRequested (const juce::String& commandLine,
 
     std::atexit ([] { helperLog ("exiting normally"); });
 
-    // Not hiding the helper's Dock icon: turning a running app into a UI element
-    // (Process::setDockIconVisible) looked to stop its run loop on the Mac, so the helper quit
-    // before scanning anything.
-
     helper.release(); // lives until the process ends
     helperLog ("connected");
     return true;

@@ -32,7 +32,15 @@ int main (int argc, char* argv[])
     if (tune::scanner::startHelperIfRequested (juce::StringArray (argv + 1, argc - 1).joinIntoString (" "),
                                                [] (auto& formats) { formats.addFormat (std::make_unique<tune::test::TestPluginFormat>()); }))
     {
+       #if JUCE_MAC
+        // In this console executable [NSApp run] (runDispatchLoop) returns at once on the
+        // Mac, so pump the run loop directly. The helper ends with _Exit when let go.
+        while (juce::MessageManager::getInstance()->runDispatchLoopUntil (1000))
+        {
+        }
+       #else
         juce::MessageManager::getInstance()->runDispatchLoop();
+       #endif
 
         // The helper normally ends with _Exit when the scanner lets it go; note it if not.
         if (auto log = juce::SystemStats::getEnvironmentVariable ("TUNE_SCAN_HELPER_LOG", {}); log.isNotEmpty())
