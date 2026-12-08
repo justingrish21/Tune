@@ -56,7 +56,7 @@ static juce::StringArray nameTokens (const juce::String& fileName)
     for (int i = 0; i < name.length(); ++i)
     {
         const auto c = name[i];
-        const auto prev = i > 0 ? name[i - 1] : 0;
+        const juce::juce_wchar prev = i > 0 ? name[i - 1] : 0;
 
         const bool letterPrev = juce::CharacterFunctions::isLetter (prev), letterNow = juce::CharacterFunctions::isLetter (c);
         const bool digitPrev = juce::CharacterFunctions::isDigit (prev), digitNow = juce::CharacterFunctions::isDigit (c);
