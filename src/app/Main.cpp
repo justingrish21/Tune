@@ -39,7 +39,7 @@ public:
        #if JUCE_MAC
         // About Tune goes at the top of the app menu, as on every Mac app.
         juce::PopupMenu appMenu;
-        appMenu.addCommandItem (&cm, commands::showAbout);
+        appMenu.addCommandItem (&cm, tune::commands::showAbout);
         juce::MenuBarModel::setMacMainMenu (content, &appMenu);
        #endif
 
