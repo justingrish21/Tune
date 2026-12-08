@@ -97,11 +97,21 @@ TEST_CASE ("Rendering stays well within the real-time budget", "[.perf]")
     auto p = buildBenchmarkProject (longSeconds);
 
     timeRender (*p, shortSeconds); // warm-up: first-use allocations, caches
-    const auto shortTime = timeRender (*p, shortSeconds);
-    const auto longTime = timeRender (*p, longSeconds);
+
+    // The best of three: a shared CI machine can stall a run for seconds (the same Mac runner
+    // measured 15% and 74% on one commit). Interference only ever adds time, so the fastest run
+    // is the truest; a real regression slows every run.
+    double best = std::numeric_limits<double>::max();
+
+    for (int run = 0; run < 3; ++run)
+    {
+        const auto shortTime = timeRender (*p, shortSeconds);
+        const auto longTime = timeRender (*p, longSeconds);
+        best = juce::jmin (best, juce::jmax (0.0, longTime - shortTime));
+    }
 
     const auto blocks = (longSeconds - shortSeconds) * renderSampleRate / renderBlockSize;
-    const auto msPerBlock = juce::jmax (0.0, longTime - shortTime) * 1000.0 / blocks;
+    const auto msPerBlock = best * 1000.0 / blocks;
     const auto budgetMs = 1000.0 * renderBlockSize / renderSampleRate;
     const auto percentOfBudget = 100.0 * msPerBlock / budgetMs;
 
