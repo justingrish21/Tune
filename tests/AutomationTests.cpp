@@ -353,6 +353,16 @@ TEST_CASE ("A knob linked to a MIDI controller follows it, per project or in eve
     CHECK (! p->getControllerLink (*vol1)->allProjects);
     CHECK (normalised (vol1) == Catch::Approx (0.3f).margin (0.01));
 
+    // Undo takes the link back and redo restores it. Checked straight away: later moves of
+    // the knob are undo steps of their own once Tracktion's 350 ms transaction timer fires,
+    // which on a slow machine can come between any two lines below.
+    p->undo();
+    test::settle (*p);
+    CHECK (! p->getControllerLink (*vol1).has_value());
+    p->redo();
+    test::settle (*p);
+    REQUIRE (p->getControllerLink (*vol1).has_value());
+
     pcm.sendChange (cc7, 0.6f, 1);
     CHECK (normalised (vol1) == Catch::Approx (0.6f).margin (0.01));
     pcm.sendChange (cc7, 0.1f, 2); // another MIDI channel: not this link
@@ -372,11 +382,6 @@ TEST_CASE ("A knob linked to a MIDI controller follows it, per project or in eve
         reloaded->getEdit().getParameterControlMappings().sendChange (cc7, 0.2f, 1);
         CHECK (normalised (reloadedVol) == Catch::Approx (0.2f).margin (0.01));
     }
-
-    // Undo takes the link back.
-    p->undo();
-    test::settle (*p);
-    CHECK (! p->getControllerLink (*vol1).has_value());
 
     // Cancelling leaves nothing linked.
     p->startLinkingController (*pan1, false);
