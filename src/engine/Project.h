@@ -133,6 +133,48 @@ public:
     void removePlugin (te::Plugin&);
     void moveEffect (te::AudioTrack&, int fromIndex, int toIndex);
 
+    /// The same for any plugin list: a channel's or insert's, or the master's.
+    juce::Array<te::Plugin*> getEffects (te::PluginList&) const;
+    te::Plugin* addEffect (te::PluginList&, const juce::PluginDescription&, juce::String& error);
+    void moveEffect (te::PluginList&, int fromIndex, int toIndex);
+
+    //==============================================================================
+    /** The mixer (FL Studio's): the master and up to maxInserts inserts.
+
+        An insert is an audio track marked tuneInsert, never listed as a channel. A channel
+        plays into the master (the default) or into one insert (its track's output goes to
+        the insert's track). Inserts play into the master. An insert can also send to other
+        inserts (post-fader aux sends; the receiving insert has an aux return on its own bus).
+        Insert effects, fader, pan, mute and solo use the same calls as channels.
+    */
+    static constexpr int maxInserts = 32;
+
+    static bool isInsert (const te::Track&);
+    juce::Array<te::AudioTrack*> getInserts() const;
+    /// Adds an insert ("Insert N") after the others. Null (and error) when the mixer is full.
+    te::AudioTrack* addInsert (juce::String& error);
+    /// Removes an insert: channels playing into it go to the master, sends to it go.
+    void removeInsert (te::AudioTrack&);
+
+    /// The insert a channel plays into, or null for the master.
+    te::AudioTrack* getChannelInsert (te::AudioTrack& channel) const;
+    void setChannelInsert (te::AudioTrack& channel, te::AudioTrack* insertOrNullForMaster);
+    juce::Array<te::AudioTrack*> getChannelsRoutedTo (te::AudioTrack& insert) const;
+
+    /// Sends between inserts. A send can't go to itself or make a loop.
+    bool canSend (te::AudioTrack& from, te::AudioTrack& to) const;
+    juce::Array<te::AudioTrack*> getSendTargets (te::AudioTrack& from) const;
+    void addSend (te::AudioTrack& from, te::AudioTrack& to);
+    void removeSend (te::AudioTrack& from, te::AudioTrack& to);
+    /// The send's level in dB (fader law, -inf..+6), or -100 if there's no send.
+    float getSendLevelDb (te::AudioTrack& from, te::AudioTrack& to) const;
+    void setSendLevelDb (te::AudioTrack& from, te::AudioTrack& to, float db);
+
+    float getMasterVolumeDb() const;
+    void setMasterVolumeDb (float);
+    float getMasterPan() const;
+    void setMasterPan (float);
+
     /// The channel that live MIDI (computer keyboard, controllers) plays. Not undoable.
     te::AudioTrack* getSelectedChannel() const;
     void setSelectedChannel (te::AudioTrack*);
@@ -354,7 +396,9 @@ private:
     bool writeTo (const juce::File&);
     te::Plugin::Ptr createPlugin (const juce::PluginDescription&, juce::String& error);
     juce::String uniqueChannelName (const juce::String& base) const;
-    int findVolumePluginIndex (te::AudioTrack&) const;
+    int findFirstInternalPluginIndex (te::PluginList&) const;
+    te::AuxSendPlugin* findSend (te::AudioTrack& from, te::AudioTrack& to) const;
+    int getInsertBus (te::AudioTrack& insert) const;
 
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
     void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override;

@@ -14,6 +14,7 @@ add_library(tune_core STATIC
     engine/CrashLog.h           engine/CrashLog.cpp
     engine/Project.h            engine/Project.cpp
     engine/ProjectIDs.h         engine/ProjectPatterns.cpp engine/ProjectPlaylist.cpp
+    engine/ProjectMixer.cpp
     engine/Autosave.h           engine/Autosave.cpp
     engine/LiveInput.h          engine/LiveInput.cpp)
 

@@ -35,4 +35,9 @@ namespace tune::ids
     /// On a channel's MIDI clip: the id of the placement it plays the pattern for (a copy of
     /// the pattern clip, refilled whenever the pattern's notes change).
     inline const juce::Identifier tunePlacement ("tunePlacement");
+
+    /// On an insert's track (a mixer insert, not a channel): true.
+    inline const juce::Identifier tuneInsert ("tuneInsert");
+    /// On an insert's track: the aux bus (0..) its sends from other inserts arrive on.
+    inline const juce::Identifier tuneBus ("tuneBus");
 }

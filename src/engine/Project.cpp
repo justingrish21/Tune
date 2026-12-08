@@ -331,7 +331,13 @@ std::pair<int, double> Project::getBarAndBeat() const
 //==============================================================================
 juce::Array<te::AudioTrack*> Project::getChannels() const
 {
-    return te::getAudioTracks (*edit);
+    juce::Array<te::AudioTrack*> channels;
+
+    for (auto* t : te::getAudioTracks (*edit))
+        if (! isInsert (*t))
+            channels.add (t);
+
+    return channels;
 }
 
 te::Plugin::Ptr Project::createPlugin (const juce::PluginDescription& desc, juce::String& error)
@@ -569,28 +575,37 @@ te::Plugin* Project::getInstrument (te::AudioTrack& track) const
 static bool isChannelInternalPlugin (te::Plugin& p)
 {
     return dynamic_cast<te::VolumeAndPanPlugin*> (&p) != nullptr
-        || dynamic_cast<te::LevelMeterPlugin*> (&p) != nullptr;
+        || dynamic_cast<te::LevelMeterPlugin*> (&p) != nullptr
+        || dynamic_cast<te::AuxSendPlugin*> (&p) != nullptr
+        || dynamic_cast<te::AuxReturnPlugin*> (&p) != nullptr;
 }
 
-juce::Array<te::Plugin*> Project::getEffects (te::AudioTrack& track) const
+juce::Array<te::Plugin*> Project::getEffects (te::PluginList& list) const
 {
     juce::Array<te::Plugin*> result;
-    auto* instrument = getInstrument (track);
 
-    for (auto* p : track.pluginList)
-        if (p != instrument && ! isChannelInternalPlugin (*p))
+    for (auto* p : list)
+        if (! p->isSynth() && ! isChannelInternalPlugin (*p))
             result.add (p);
 
     return result;
 }
 
-int Project::findVolumePluginIndex (te::AudioTrack& track) const
+juce::Array<te::Plugin*> Project::getEffects (te::AudioTrack& track) const
 {
+    return getEffects (track.pluginList);
+}
+
+int Project::findFirstInternalPluginIndex (te::PluginList& list) const
+{
+    // Effects go before the fader and meter (and the sends after them), after any instrument
+    // and aux return.
     int i = 0;
 
-    for (auto* p : track.pluginList)
+    for (auto* p : list)
     {
-        if (dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr)
+        if (dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr || dynamic_cast<te::LevelMeterPlugin*> (p) != nullptr
+             || dynamic_cast<te::AuxSendPlugin*> (p) != nullptr)
             return i;
 
         ++i;
@@ -599,11 +614,11 @@ int Project::findVolumePluginIndex (te::AudioTrack& track) const
     return -1;
 }
 
-te::Plugin* Project::addEffect (te::AudioTrack& track, const juce::PluginDescription& desc, juce::String& error)
+te::Plugin* Project::addEffect (te::PluginList& list, const juce::PluginDescription& desc, juce::String& error)
 {
-    if (getEffects (track).size() >= maxEffectSlots)
+    if (getEffects (list).size() >= maxEffectSlots)
     {
-        error = "Each channel holds up to " + juce::String (maxEffectSlots) + " effects.";
+        error = "Each mixer track holds up to " + juce::String (maxEffectSlots) + " effects.";
         return nullptr;
     }
 
@@ -612,8 +627,13 @@ te::Plugin* Project::addEffect (te::AudioTrack& track, const juce::PluginDescrip
     if (plugin == nullptr)
         return nullptr;
 
-    track.pluginList.insertPlugin (plugin, findVolumePluginIndex (track), nullptr);
+    list.insertPlugin (plugin, findFirstInternalPluginIndex (list), nullptr);
     return plugin.get();
+}
+
+te::Plugin* Project::addEffect (te::AudioTrack& track, const juce::PluginDescription& desc, juce::String& error)
+{
+    return addEffect (track.pluginList, desc, error);
 }
 
 void Project::removePlugin (te::Plugin& plugin)
@@ -621,9 +641,9 @@ void Project::removePlugin (te::Plugin& plugin)
     plugin.deleteFromParent();
 }
 
-void Project::moveEffect (te::AudioTrack& track, int fromIndex, int toIndex)
+void Project::moveEffect (te::PluginList& list, int fromIndex, int toIndex)
 {
-    auto effects = getEffects (track);
+    auto effects = getEffects (list);
 
     if (! juce::isPositiveAndBelow (fromIndex, effects.size())
          || ! juce::isPositiveAndBelow (toIndex, effects.size())
@@ -634,6 +654,11 @@ void Project::moveEffect (te::AudioTrack& track, int fromIndex, int toIndex)
     parent.moveChild (parent.indexOf (effects[fromIndex]->state),
                       parent.indexOf (effects[toIndex]->state),
                       &edit->getUndoManager());
+}
+
+void Project::moveEffect (te::AudioTrack& track, int fromIndex, int toIndex)
+{
+    moveEffect (track.pluginList, fromIndex, toIndex);
 }
 
 te::AudioTrack* Project::getSelectedChannel() const
