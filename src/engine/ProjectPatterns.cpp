@@ -324,9 +324,14 @@ void Project::syncTimeline()
         }
     }
 
-    // The loop is the current pattern (or the song); the playhead keeps its place in it.
+    // The loop is the current pattern, or the song (its time selection when there is one, as in
+    // FL; Tracktion also punches in and out at the loop's ends); the playhead keeps its place in it.
     auto& transport = edit->getTransport();
-    const auto newRange = playMode == PlayMode::song ? getSongTimeRange() : slots[currentPatternId];
+    auto newRange = playMode == PlayMode::song ? getSongTimeRange() : slots[currentPatternId];
+
+    if (const auto selection = getTimeSelection(); playMode == PlayMode::song && ! selection.isEmpty())
+        newRange = { edit->tempoSequence.toTime (te::BeatPosition::fromBeats (selection.getStart())),
+                     edit->tempoSequence.toTime (te::BeatPosition::fromBeats (selection.getEnd())) };
     const auto oldRange = transport.getLoopRange();
 
     if (std::abs ((oldRange.getStart() - newRange.getStart()).inSeconds()) > 1.0e-9

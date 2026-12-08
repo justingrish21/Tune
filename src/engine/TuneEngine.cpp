@@ -37,9 +37,24 @@ struct TuneEngine::Behaviour  : public te::EngineBehaviour
     bool autoInitialiseDeviceManager() override         { return initialiseDevices; }
     bool canScanPluginsOutOfProcess() override          { return scanOutOfProcess; }
 
-    // Recording arrives in phase 6. Until then only open an output, so the Mac never
-    // asks for microphone access just because Tune launched.
+    // Only open an output by default, so the Mac never asks for microphone access just
+    // because Tune launched. Recording asks for an input in Audio & MIDI Settings.
     bool shouldOpenAudioInputByDefault() override       { return false; }
+
+    // Recordings go in "<project> Recordings" next to the project file (like bounces), or
+    // Documents/Tune/Recordings for a project not saved yet: "<track> Take <n>.wav".
+    juce::File getFileForNewAudioRecording (te::Track& track, const juce::String& extension) override
+    {
+        const auto editFile = track.edit.editFileRetriever != nullptr ? track.edit.editFileRetriever() : juce::File();
+        const auto folder = editFile != juce::File()
+                              ? editFile.getSiblingFile (editFile.getFileNameWithoutExtension() + " Recordings")
+                              : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Tune/Recordings");
+        const auto base = juce::File::createLegalFileName (track.getName());
+
+        for (int take = 1;; ++take)
+            if (auto f = folder.getChildFile (base + " Take " + juce::String (take) + extension); ! f.exists())
+                return f;
+    }
 
     // One audio worker per physical core. Hyper-threads share a core's execution units, and
     // workers spinning on both halves of a core slow each other down at small buffer sizes.

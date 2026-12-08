@@ -40,4 +40,12 @@ namespace tune::ids
     inline const juce::Identifier tuneInsert ("tuneInsert");
     /// On an insert's track: the aux bus (0..) its sends from other inserts arrive on.
     inline const juce::Identifier tuneBus ("tuneBus");
+
+    /// On an audio track (holds the playlist's audio clips, recorded or imported): true.
+    inline const juce::Identifier tuneAudio ("tuneAudio");
+    /// On an audio clip: the playlist lane it's drawn on.
+    inline const juce::Identifier tuneLane ("tuneLane");
+    /// On TUNE: the punch range, in song beats.
+    inline const juce::Identifier selectionStart ("selectionStart");
+    inline const juce::Identifier selectionEnd ("selectionEnd");
 }

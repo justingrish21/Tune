@@ -239,8 +239,10 @@ void Project::play()
     if (! canPlay())
         return;
 
+    // Within the play range (in song mode, the time selection when there is one: it's the loop).
     auto& transport = edit->getTransport();
-    const auto range = getPlayRange();
+    const auto range = playMode == PlayMode::song && ! getTimeSelection().isEmpty() ? transport.getLoopRange()
+                                                                                   : getPlayRange();
 
     if (! range.contains (transport.getPosition()))
         transport.setPosition (range.getStart());
@@ -255,6 +257,7 @@ void Project::stop()
 {
     // Like FL Studio: stopping returns the playhead to the start of the pattern, or to
     // where song playback started.
+    stopRecording();   // keeps the take (does nothing when not recording)
     auto& transport = edit->getTransport();
     transport.stop (false, false);
     songEndWatcher.stopTimer();
@@ -353,7 +356,7 @@ juce::Array<te::AudioTrack*> Project::getChannels() const
     juce::Array<te::AudioTrack*> channels;
 
     for (auto* t : te::getAudioTracks (*edit))
-        if (! isInsert (*t))
+        if (! isInsert (*t) && ! isAudioTrack (*t))
             channels.add (t);
 
     return channels;
@@ -867,7 +870,7 @@ void Project::valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree& c
     triggerAsyncUpdate();
 }
 
-void Project::valueTreeChildOrderChanged (juce::ValueTree& parent, int, int)
+void Project::valueTreeChildOrderChanged (juce::ValueTree& parent, int oldIndex, int newIndex)
 {
     if (shouldIgnore (parent))
         return;
@@ -878,13 +881,33 @@ void Project::valueTreeChildOrderChanged (juce::ValueTree& parent, int, int)
     {
         syncTimeline();
         patternsDirty = true;
-    }
-    else
-    {
-        structureDirty = true;
+        triggerAsyncUpdate();
+        return;
     }
 
-    triggerAsyncUpdate();
+    // Tracktion re-sorts a track's clips by start time (asynchronously, after a move), which
+    // shifts the plugins and other children around them too. Only a child passing another of
+    // its own kind changes an order Tune shows (effects, channels); clips' order means nothing.
+    const auto moved = parent.getChild (newIndex);
+
+    if (te::Clip::isClipState (moved))
+    {
+        playlistDirty = true;
+        triggerAsyncUpdate();
+        return;
+    }
+
+    const int from = juce::jmin (oldIndex, newIndex), to = juce::jmax (oldIndex, newIndex);
+
+    for (int i = from; i <= to; ++i)
+    {
+        if (i != newIndex && parent.getChild (i).getType() == moved.getType())
+        {
+            structureDirty = true;
+            triggerAsyncUpdate();
+            return;
+        }
+    }
 }
 
 void Project::handleAsyncUpdate()

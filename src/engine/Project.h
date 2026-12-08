@@ -331,6 +331,84 @@ public:
     juce::Array<te::Clip*> getPatternClips (int patternId) const;
 
     //==============================================================================
+    /** Audio in the playlist: recorded or imported audio files, as Tracktion wave clips.
+
+        They live on audio tracks (Tracktion audio tracks marked tuneAudio: not channels,
+        not inserts), one per source, each with a fader, pan and mixer routing like a
+        channel. A clip's lane in the playlist is a property of the clip; its position is
+        in song time, so audio plays in song mode only (pattern slots come after the song).
+        Every change goes through the undo manager.
+    */
+    static bool isAudioTrack (const te::Track&);
+    juce::Array<te::AudioTrack*> getAudioTracks() const;
+    /// An empty audio track (to record into). Null if the project is full.
+    te::AudioTrack* addAudioTrack (const juce::String& name, juce::String& error);
+
+    juce::Array<te::WaveAudioClip*> getAudioClips() const;
+    static int getAudioClipLane (const te::Clip&);
+    /// Places an audio file on a lane, as long as the file (at the project tempo if it's a
+    /// loop with tempo metadata). Goes on onto, or on a new audio track named after the file.
+    te::WaveAudioClip* addAudioClip (const juce::File&, int lane, double startBeats, juce::String& error,
+                                     te::AudioTrack* onto = nullptr);
+    void moveAudioClip (te::WaveAudioClip&, int lane, double startBeats);
+    /// Trims either edge: the audio stays where it is in time, only the part heard changes.
+    void trimAudioClip (te::WaveAudioClip&, double startBeats, double endBeats);
+    void removeAudioClip (te::WaveAudioClip&);
+    te::WaveAudioClip* duplicateAudioClip (te::WaveAudioClip&, int lane, double startBeats);
+
+    void setAudioClipGainDb (te::WaveAudioClip&, float db);
+    /// Fade lengths in beats (clamped so they don't overlap).
+    void setAudioClipFades (te::WaveAudioClip&, double fadeInBeats, double fadeOutBeats);
+    void setAudioClipReversed (te::WaveAudioClip&, bool);
+    /// Pitch in semitones, -24..24 (keeps the length).
+    void setAudioClipPitch (te::WaveAudioClip&, float semitones);
+    /// Follow the project tempo (stretching), for loops.
+    void setAudioClipFollowsTempo (te::WaveAudioClip&, bool);
+    static bool audioClipFollowsTempo (const te::WaveAudioClip&);
+
+    /// The slicer: splits a clip at the given song beats (the pieces keep their audio where
+    /// it was). Returns the pieces, left to right.
+    juce::Array<te::WaveAudioClip*> sliceAudioClip (te::WaveAudioClip&, juce::Array<double> atBeats);
+    /// Where a clip's audio has hits (onsets), in song beats, inside the clip.
+    juce::Array<double> findTransients (te::WaveAudioClip&, float sensitivity = 0.5f) const;
+    /// Where the beats (or steps of stepBeats) fall inside a clip, in song beats.
+    juce::Array<double> getGridSlicePoints (te::WaveAudioClip&, double stepBeats) const;
+
+    //==============================================================================
+    /** Recording into audio tracks. Arm a track, then record: the transport plays the song
+        from the play position and the audio input lands as a clip on the armed track's lane
+        (lane 0 unless set). With punch on, only the time selection is recorded (straight
+        through, not looping: Tracktion can't do both). Otherwise, with the song loop on and a
+        loop of 2 seconds or more (the time selection, or the whole song), each pass is kept
+        as a take of one clip (pick one with setAudioClipTake). Monitoring plays the input
+        through the armed track while armed.
+    */
+    te::AudioTrack* getArmedTrack() const;
+    void setArmedTrack (te::AudioTrack*);   // null disarms
+    int getRecordLane() const noexcept              { return recordLane; }
+    void setRecordLane (int lane)                   { recordLane = juce::jlimit (0, maxLanes - 1, lane); }
+
+    bool isMonitoringInput() const noexcept         { return monitorInput; }
+    void setMonitoringInput (bool);
+    bool isPunchEnabled() const;
+    void setPunchEnabled (bool);
+    /// The playlist's time selection in song beats (saved, not undoable, like the song loop):
+    /// song mode loops over it, and punch records inside it. Empty when there is none.
+    juce::Range<double> getTimeSelection() const;
+    void setTimeSelection (juce::Range<double> beats);
+
+    /// The wave input that records (the device's first input pair), or null with no input.
+    te::WaveInputDevice* getRecordingInput() const;
+    bool startRecording (juce::String& error);
+    bool isRecording() const;
+    /// Stops recording (and playback); the new clip is selectable at once.
+    void stopRecording();
+
+    int getAudioClipTakeCount (te::WaveAudioClip&) const;
+    int getAudioClipTake (te::WaveAudioClip&) const;
+    void setAudioClipTake (te::WaveAudioClip&, int take);
+
+    //==============================================================================
     /// Renders the song (from the start to the end of the last placement's bar) or the
     /// current pattern (once) to a WAV file, with up to two seconds of tail for reverbs and
     /// releases. Playback stops while it runs.
@@ -393,6 +471,13 @@ private:
     SongEndWatcher songEndWatcher { *this };
     te::EditItemID selectedChannelID;
     te::EditItemID selectedMixerTrackID;   // the master: invalid ID with mixerSelected
+
+    // Recording (ProjectAudio.cpp): not saved, not edits.
+    te::EditItemID armedTrackID;
+    int recordLane = 0;
+    bool monitorInput = true;
+    void applyRecordTarget();
+    void markRecordedClips();
     bool mixerSelected = false;
     te::Plugin::Ptr masterMeterPlugin;
     juce::uint64 changeCounter = 0, savedChangeCounter = 0;

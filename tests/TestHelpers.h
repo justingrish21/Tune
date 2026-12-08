@@ -2,6 +2,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <atomic>
+#include <thread>
 
 #include "engine/TuneEngine.h"
 #include "engine/Project.h"
@@ -91,8 +93,19 @@ inline juce::AudioBuffer<float> render (Project& p)
         auto task = te::render_utils::createRenderTask (params, {}, nullptr, nullptr);
         REQUIRE (task != nullptr);
 
-        while (task->runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain)
-        {}
+        // On a thread of its own while this one keeps the message loop going: audio clips
+        // wait for file reading that reports back on the message thread.
+        std::atomic<bool> done { false };
+        std::thread renderer ([&] { while (task->runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain) {} done = true; });
+
+        for (int waited = 0; ! done && waited < 60000; waited += 5)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (5);
+
+        if (! done)
+            task->signalJobShouldExit();
+
+        renderer.join();
+        REQUIRE (done);
     }
 
     REQUIRE (wav.getFile().existsAsFile());

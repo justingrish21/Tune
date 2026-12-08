@@ -250,6 +250,9 @@ double Project::getSongLengthBeats() const
     for (auto p : playlistState)
         end = juce::jmax (end, (double) p[ids::start] + getPlacementLength (p));
 
+    for (auto* clip : getAudioClips())
+        end = juce::jmax (end, edit->tempoSequence.toBeats (clip->getPosition().getEnd()).inBeats());
+
     return end;
 }
 
@@ -329,6 +332,9 @@ juce::Array<te::Clip*> Project::getSongClips() const
         for (auto* clip : track->getClips())
             if (clip->state.hasProperty (ids::tunePlacement) && findPlacement (clip->state[ids::tunePlacement]).isValid())
                 result.add (clip);
+
+    for (auto* clip : getAudioClips())
+        result.add (clip);
 
     return result;
 }
