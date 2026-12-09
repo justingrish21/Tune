@@ -245,6 +245,12 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 - Piano roll tools (`PianoRoll::Tool`) and ghost notes are remembered in settings
   (`tune.pianoRoll.tool`, `tune.pianoRoll.ghostNotes`). Tool shortcuts are Alt+number because
   plain letters belong to the typing keyboard.
+- Show All Key Labels (v0.11.1, Alt+N, View → Piano Roll or right-click the keyboard;
+  `tune.pianoRoll.keyLabels`): every key gets `music::keyLabel` (note name; dimmed outside the
+  scale only while key lock is on). The font fits the row height and the widest label across a
+  black key (min 7 px); black keys use `keyTextOnBlack`, tested for 4.5:1 in `ThemeTests`. The
+  keyboard's right-click menu is filled by MainComponent (`addKeyboardMenuItems`) with command
+  items, so it shows the shortcut and tick like the main menu.
 - Full screen (`MainComponent::switchFullScreen (pane)`, any of the four panes): hides the
   browser, inspector and other panes (`Workspace::setMaximised`) and fills the screen; a
   detached pane's own window goes full screen instead. Another pane's full screen takes its
@@ -534,7 +540,7 @@ Release builds on the Mac are -O3 with ThinLTO (`TUNE_LTO`) and `-march=haswell
 | Playlist: deselect | Escape |
 | Piano roll: transpose (octave), nudge, deselect | Up/Down (Shift), Left/Right, Escape |
 | Piano roll tools: draw, paint, delete, select, slice, chord | Alt+1 … Alt+6 |
-| Piano roll ghost notes | Alt+G |
+| Piano roll ghost notes / show all key labels | Alt+G / Alt+N |
 | Clone channel | Alt+C |
 | Mixer (show, hide) / detach | F9 / Shift+F9 |
 | Add insert / Delete selected insert | Ctrl+Shift+I / Alt+Delete |
@@ -577,7 +583,7 @@ v0.9, so everyone starts in light once), `accent`, `showBrowser`,
 `pane.<...>.detached`, `pane.<...>.window`, `pianoRoll.snap`, `playlist.snap`, `export.sampleRate`,
 `export.bitDepth`, `export.folder`, `export.wav`, `export.mp3`, `export.mp3Kbps`, `export.stems`, `window.exportPack`, `record.mode`, `record.quantize`, `record.countIn`, `controllerLinks`, `firstScanDone`, `midiInputsInitialised`,
 `audioDefaultsApplied`, `reopeningProject`, `browser.tab`, `samples.folders`, `samples.favourites`, `samples.openness`,
-`pianoRoll.tool`, `pianoRoll.ghostNotes`, `pianoRoll.chord`, `pane.mixer.*`, `palette.recent`,
+`pianoRoll.tool`, `pianoRoll.ghostNotes`, `pianoRoll.keyLabels`, `pianoRoll.chord`, `pane.mixer.*`, `palette.recent`,
 `samples.filterTag`, `samples.filterKey`, `samples.filterTempo`, `samples.syncPreview`, `autoFreeze`,
 `window.versions`, plus PluginCatalog's favourites,
 disabled plugins and custom folders.

@@ -66,6 +66,14 @@ public:
     bool areGhostNotesShown() const noexcept { return ghostNotes; }
     void setGhostNotesShown (bool);
 
+    /// "Show All Key Labels": every key on the keyboard shows its note name, not just the Cs.
+    bool areKeyLabelsShown() const noexcept  { return keyLabels; }
+    void setKeyLabelsShown (bool);
+
+    /// Fills the keyboard's right-click menu: the owner adds its commands, so they show their
+    /// shortcuts and ticks as in the main menus.
+    std::function<void (juce::PopupMenu&)> addKeyboardMenuItems;
+
     /// The full screen button; the owner decides what full screen means here.
     std::function<void()> onFullScreenClicked;
     void setFullScreenShown (bool);
@@ -107,6 +115,7 @@ private:
     juce::Rectangle<int> toolsArea;
     Tool tool = Tool::draw;
     bool ghostNotes = true;
+    bool keyLabels = false;
     void updateToolButtons();
     void sliceNotes (double beat, int lowPitch, int highPitch);
     juce::Rectangle<int> headerArea;

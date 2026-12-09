@@ -125,6 +125,7 @@ void Theme::rebuild()
         p.keyBlack       = juce::Colour (0xff121214);
         p.keyLine        = juce::Colour (0xffa8a8ae);
         p.keyText        = juce::Colour (0xff4a4a50);
+        p.keyTextOnBlack = juce::Colour (0xffd9d9de);
         p.record         = juce::Colour (0xffff453a);
         p.shadow         = juce::Colours::black;
         p.success        = juce::Colour (0xff34c759);
@@ -157,6 +158,7 @@ void Theme::rebuild()
         p.keyBlack       = juce::Colour (0xff2a2a2e);
         p.keyLine        = juce::Colour (0xffd4d4da);
         p.keyText        = juce::Colour (0xff68686e);
+        p.keyTextOnBlack = juce::Colour (0xfff2f2f5);
         p.record         = juce::Colour (0xffff453a);
         p.shadow         = juce::Colours::black;
         p.success        = juce::Colour (0xff34c759);

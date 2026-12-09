@@ -482,4 +482,18 @@ inline juce::String formatBpm (double bpm)
                                                              : juce::String (rounded, 1);
 }
 
+/** How the piano roll keyboard labels a key with "Show All Key Labels" on: its note name
+    (C5, C#5...) and whether the label is dimmed. Labels are dimmed only while key lock is on,
+    for the notes outside the scale; without a key or the lock every label is plain. */
+struct KeyLabel
+{
+    juce::String text;
+    bool dimmed = false;
+};
+
+inline KeyLabel keyLabel (int midiNote, std::optional<Key> key, bool scaleLocked)
+{
+    return { noteName (midiNote), scaleLocked && key.has_value() && ! isInScale (*key, midiNote) };
+}
+
 } // namespace tune::music

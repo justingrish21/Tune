@@ -115,3 +115,34 @@ TEST_CASE ("Sample keys are read from file names", "[music][samples]")
     CHECK (keyFromFileName ("Dry Bass Ebony") == "");
     CHECK (keyFromFileName ("Clap") == "");
 }
+
+TEST_CASE ("Every piano roll key gets a label, dimmed outside the scale only with key lock on", "[music][pianoroll]")
+{
+    // Every key has its name (MIDI 60 is C5, FL's naming), sharps included.
+    CHECK (keyLabel (60, std::nullopt, false).text == "C5");
+    CHECK (keyLabel (61, std::nullopt, false).text == "C#5");
+    CHECK (keyLabel (62, std::nullopt, false).text == "D5");
+    CHECK (keyLabel (0, std::nullopt, false).text == "C0");
+    CHECK (keyLabel (127, std::nullopt, false).text == "G10");
+
+    for (int pitch = 0; pitch < 128; ++pitch)
+        CHECK (keyLabel (pitch, std::nullopt, false).text.isNotEmpty());
+
+    const Key aMinor { 9, true };
+
+    // Without the lock (or without a key) nothing is dimmed.
+    for (int pitch = 0; pitch < 128; ++pitch)
+    {
+        CHECK_FALSE (keyLabel (pitch, aMinor, false).dimmed);
+        CHECK_FALSE (keyLabel (pitch, std::nullopt, true).dimmed);
+    }
+
+    // With the lock on, A minor's notes stay plain and the rest are dimmed.
+    for (int pitch = 0; pitch < 128; ++pitch)
+        CHECK (keyLabel (pitch, aMinor, true).dimmed == ! isInScale (aMinor, pitch));
+
+    CHECK_FALSE (keyLabel (57, aMinor, true).dimmed);   // A
+    CHECK_FALSE (keyLabel (60, aMinor, true).dimmed);   // C
+    CHECK (keyLabel (61, aMinor, true).dimmed);         // C#
+    CHECK (keyLabel (66, aMinor, true).dimmed);         // F#
+}

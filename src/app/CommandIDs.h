@@ -140,6 +140,7 @@ enum : int
     showVersions,
     saveAsTemplate,
     saveEffectChain,
+    toggleKeyLabels,
 };
 
 } // namespace tune::commands

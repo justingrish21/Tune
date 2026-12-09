@@ -79,6 +79,8 @@ FL Studio-style workflow and a clean, Apple-like design.
 - Project key in the top bar, with Key Lock: the piano roll shades notes outside the scale
   and snaps to it, the chord tool (Alt+6) stamps chords in the key, and samples dropped into
   a sampler are pitched into it.
+- Show All Key Labels (Alt+N, or right-click the piano keyboard): every key shows its note
+  name; with Key Lock on, the notes outside the scale are dimmed.
 - Auto-freeze: heavy channels you haven't touched for a while are frozen while Tune is idle
   (a snowflake in the channel rack) and unfrozen the moment you touch them.
 - Versions (File → Versions...): a snapshot every few minutes and on every save, the last 50

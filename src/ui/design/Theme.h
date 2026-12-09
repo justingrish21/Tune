@@ -29,7 +29,7 @@ struct Palette
     juce::Colour accentSubtle;    ///< Selection tint
     juce::Colour stepOff, stepOffAlt;   ///< Unlit steps, alternating per beat
     juce::Colour record;
-    juce::Colour keyWhite, keyBlack, keyLine, keyText;   ///< The piano roll's keyboard
+    juce::Colour keyWhite, keyBlack, keyLine, keyText, keyTextOnBlack;   ///< The piano roll's keyboard
     juce::Colour success, warning, danger;
     juce::Colour meterLow, meterMid, meterHigh;
     juce::Colour shadow;          ///< Base colour of panel and control shadows

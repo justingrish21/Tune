@@ -124,3 +124,20 @@ keep current, restore, which crashed at first and was fixed); templates (save, t
 chooser, a project from a template); effect chains (save, drag onto a strip).
 Not checked live: Find Similar (right-click), pitching a dropped sample, choosing in the
 chord box and the chord toolbar button (clicks there were ignored by the test setup).
+
+## v0.11.1 — Show All Key Labels
+
+1. Piano roll: View → Piano Roll → Show All Key Labels (Opt+N), or right-click the piano
+   keyboard. Every key shows its name (C5, C#5, D5...), black keys in light text inside the
+   key, the Cs a little bolder. Turning it off leaves only the Cs labelled.
+2. The labels stay readable in light and dark (Cmd+Shift+D), and with the piano roll
+   detached (Shift+F7) or full screen.
+3. Set a key (KEY in the top bar, say A minor) and turn Key Lock on: the scale marks stay
+   on the right of the keyboard and the labels of notes outside the scale (all the black
+   keys in A minor) are dimmed. Key lock off: nothing is dimmed.
+4. Quit and reopen Tune: the setting is remembered.
+5. Opt+N on the Mac: check it toggles the labels and doesn't type a character instead
+   (Option+N is a dead key for "~" on some layouts).
+
+Checked live on Windows: the menu item and Alt+N, the right-click menu, labels in light and
+dark, dimming with key lock in A minor, the setting kept after a relaunch.

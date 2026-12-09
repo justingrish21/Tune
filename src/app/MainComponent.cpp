@@ -81,6 +81,7 @@ MainComponent::MainComponent (Session& s, juce::ApplicationCommandManager& cm, C
 
     browser.onFinishedSearching = [this] { grabKeyboardFocus(); };
     pianoRoll.onFullScreenClicked = [this] { switchFullScreen (pianoRoll); };
+    pianoRoll.addKeyboardMenuItems = [this] (juce::PopupMenu& m) { m.addCommandItem (&commandManager, commands::toggleKeyLabels); };
     playlist.onFullScreenClicked = [this] { switchFullScreen (playlist); };
     channels.onFullScreenClicked = [this] { switchFullScreen (channels); };
     mixer.onFullScreenClicked = [this] { switchFullScreen (mixer); };
@@ -1288,7 +1289,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& ids)
                     togglePlaylist, toggleChannelRack, togglePianoRoll, toggleMixer, detachPlaylist, detachChannelRack, detachPianoRoll, detachMixer,
                     togglePlaylistFullScreen, toggleChannelRackFullScreen, togglePianoRollFullScreen, toggleMixerFullScreen,
                     pianoRollDraw, pianoRollPaint, pianoRollErase, pianoRollSelect,
-                    pianoRollSlice, toggleGhostNotes,
+                    pianoRollSlice, toggleGhostNotes, toggleKeyLabels,
                     zoomIn, zoomOut,
                     toggleBrowser, toggleInspector, findPlugin, findSample, addSampleFolder, commands::toggleAppearance,
                     commands::showAudioSettings, commands::showPluginManager, scanForPlugins, commands::showAbout,
@@ -1799,6 +1800,12 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.addDefaultKeypress ('g', alt);
             info.setTicked (pianoRoll.areGhostNotesShown());
             break;
+        case toggleKeyLabels:
+            info.setInfo ("Show All Key Labels", "Show every key's note name on the piano roll keyboard, not just the Cs",
+                          "Piano Roll", 0);
+            info.addDefaultKeypress ('n', alt);
+            info.setTicked (pianoRoll.areKeyLabelsShown());
+            break;
         case toggleChannelRack:
             info.setInfo ("Channel Rack", "Show or hide the channel rack", "View", 0);
             info.addDefaultKeypress (KP::F6Key, 0);
@@ -2290,6 +2297,7 @@ bool MainComponent::perform (const InvocationInfo& info)
             break;
         }
         case toggleGhostNotes:      pianoRoll.setGhostNotesShown (! pianoRoll.areGhostNotesShown()); break;
+        case toggleKeyLabels:       pianoRoll.setKeyLabelsShown (! pianoRoll.areKeyLabelsShown()); break;
         case zoomIn:                if (ed != nullptr) ed->zoom (1.25); break;
         case zoomOut:               if (ed != nullptr) ed->zoom (0.8); break;
 
@@ -2498,6 +2506,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
                     tools.addCommandItem (&commandManager, t);
                 tools.addSeparator();
                 tools.addCommandItem (&commandManager, toggleGhostNotes);
+                tools.addCommandItem (&commandManager, toggleKeyLabels);
                 m.addSubMenu ("Piano Roll", tools);
             }
             m.addSeparator();

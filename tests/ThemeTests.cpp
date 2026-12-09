@@ -61,6 +61,10 @@ TEST_CASE ("Text reaches 4.5:1 contrast on every background, in both themes", "[
         CHECK (Theme::contrast (c.textPrimary, focusedTint) >= 4.5f);
         CHECK (Theme::contrast (c.textSecondary, focusedTint) >= 4.5f);
 
+        // Piano roll key labels: dark text on white keys, light text on black keys.
+        CHECK (Theme::contrast (c.keyText, c.keyWhite) >= 4.5f);
+        CHECK (Theme::contrast (c.keyTextOnBlack, c.keyBlack) >= 4.5f);
+
         // White on the accent (Play, primary buttons) in every accent colour.
         for (auto accent : Theme::allAccents)
         {

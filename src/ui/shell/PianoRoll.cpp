@@ -595,15 +595,22 @@ public:
 
         g.fillAll (c.keyWhite);
 
+        const auto blackWidth = w * 0.62f;
+        const bool allLabels = owner.keyLabels;
+        const auto scaleKey = owner.shownKey;
+        const bool locked = allLabels && scaleKey.has_value() && owner.isScaleLocked();
+        const auto labelHeight = allLabels ? labelFontHeight (blackWidth - 2.0f * labelPadding) : 10.0f;
+
         for (int pitch = top; pitch >= bottom; --pitch)
         {
             const auto y = owner.pitchToY (pitch);
             const bool down = live.isNoteDown (pitch) || pitch == owner.auditioning;
+            const bool black = isBlackKey (pitch);
 
-            if (isBlackKey (pitch))
+            if (black)
             {
                 g.setColour (down ? c.accent : c.keyBlack);
-                g.fillRoundedRectangle (0.0f, y + 1.0f, w * 0.62f, (float) rowHeight - 2.0f, 3.0f);
+                g.fillRoundedRectangle (0.0f, y + 1.0f, blackWidth, (float) rowHeight - 2.0f, 3.0f);
             }
             else
             {
@@ -628,9 +635,23 @@ public:
                 g.fillRect (w - 4.0f, y + 1.0f, 3.0f, (float) rowHeight - 2.0f);
             }
 
-            if (pitch % 12 == 0)
+            if (allLabels)
             {
-                g.setColour (c.keyText);
+                // Every key: dark text on white keys, light text on black keys (inside the
+                // key), the Cs a little bolder to mark the octaves. With key lock on, the
+                // notes outside the scale are dimmed.
+                const auto label = music::keyLabel (pitch, locked ? scaleKey : std::nullopt, locked);
+                const auto colour = down ? c.textOnAccent : black ? c.keyTextOnBlack : c.keyText;
+                const auto area = black ? juce::Rectangle<float> (0.0f, y, blackWidth - labelPadding, (float) rowHeight)
+                                        : juce::Rectangle<float> (0.0f, y, w - 4.0f - labelPadding, (float) rowHeight);
+
+                g.setColour (label.dimmed && ! down ? colour.withMultipliedAlpha (0.4f) : colour);
+                g.setFont (pitch % 12 == 0 ? fonts::monoMedium (labelHeight) : fonts::mono (labelHeight));
+                g.drawText (label.text, area, juce::Justification::centredRight, false);
+            }
+            else if (pitch % 12 == 0)
+            {
+                g.setColour (down ? c.textOnAccent : c.keyText);
                 g.setFont (fonts::mono (10.0f));
                 g.drawText (music::noteName (pitch), juce::Rectangle<float> (0.0f, y, w - 4.0f, (float) rowHeight),
                             juce::Justification::centredRight, false);
@@ -641,9 +662,37 @@ public:
         g.fillRect (w - 1.0f, 0.0f, 1.0f, (float) getHeight());
     }
 
-    void mouseDown (const juce::MouseEvent& e) override  { owner.audition (owner.yToPitch (e.position.y)); repaint(); }
-    void mouseDrag (const juce::MouseEvent& e) override  { owner.audition (owner.yToPitch (e.position.y)); repaint(); }
-    void mouseUp (const juce::MouseEvent&) override      { owner.stopAudition(); repaint(); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        menuClick = e.mods.isPopupMenu();
+
+        if (menuClick)
+        {
+            showMenu();
+            return;
+        }
+
+        owner.audition (owner.yToPitch (e.position.y));
+        repaint();
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (menuClick)
+            return;
+
+        owner.audition (owner.yToPitch (e.position.y));
+        repaint();
+    }
+
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (std::exchange (menuClick, false))
+            return;
+
+        owner.stopAudition();
+        repaint();
+    }
 
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
@@ -652,6 +701,31 @@ public:
 
 private:
     PianoRoll& owner;
+    bool menuClick = false;
+    static constexpr float labelPadding = 4.0f;
+
+    /** The label font: as tall as a row allows (rows are rowHeight high), shrunk if the widest
+        label ("C#10") wouldn't fit across a black key, and never below 7 px. */
+    static float labelFontHeight (float availableWidth)
+    {
+        auto height = juce::jlimit (7.0f, 12.0f, (float) rowHeight * 0.72f);
+        const auto widest = juce::GlyphArrangement::getStringWidth (fonts::monoMedium (height), "C#10");
+
+        if (widest > availableWidth && widest > 0.0f)
+            height = juce::jmax (7.0f, height * availableWidth / widest);
+
+        return height;
+    }
+
+    void showMenu()
+    {
+        if (owner.addKeyboardMenuItems == nullptr)
+            return;
+
+        juce::PopupMenu m;
+        owner.addKeyboardMenuItems (m);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition()); // closes if this goes away
+    }
 };
 
 //==============================================================================
@@ -865,6 +939,7 @@ PianoRoll::PianoRoll (Session& s, AppActions& a) : session (s), actions (a)
     const auto savedTool = settings.getIntValue ("tune.pianoRoll.tool", (int) Tool::draw);
     tool = juce::isPositiveAndBelow (savedTool, 6) ? (Tool) savedTool : Tool::draw;
     ghostNotes = settings.getBoolValue ("tune.pianoRoll.ghostNotes", true);
+    keyLabels = settings.getBoolValue ("tune.pianoRoll.keyLabels", false);
 
     const std::pair<IconButton*, Tool> tools[] = { { &drawButton, Tool::draw }, { &paintButton, Tool::paint },
                                                    { &eraseButton, Tool::erase }, { &selectButton, Tool::select },
@@ -931,6 +1006,16 @@ void PianoRoll::setGhostNotesShown (bool shouldShow)
     session.engine().getSettings().setValue ("tune.pianoRoll.ghostNotes", shouldShow);
     updateToolButtons();
     grid->repaint();
+}
+
+void PianoRoll::setKeyLabelsShown (bool shouldShow)
+{
+    if (keyLabels == shouldShow)
+        return;
+
+    keyLabels = shouldShow;
+    session.engine().getSettings().setValue ("tune.pianoRoll.keyLabels", shouldShow);
+    keys->repaint();
 }
 
 void PianoRoll::setFullScreenShown (bool isFullScreen)
